@@ -1,4 +1,4 @@
-# Windows file associations
+# File associations
 
 A tool (Windows only) that registers **your** `mpv.exe` as a handler for ~70
 video / audio / image file types and the `ytdl`/`rtsp`/`srt`/`srtp` streaming
@@ -68,11 +68,29 @@ default exactly as it was.
 
 ## Notes / limitations
 
-- **Windows only.** On Linux/macOS use your desktop's own default-application
-  settings (the desktop entry mpv installs already handles this).
+- **Windows only.** On Linux use `register-file-associations.sh` (below); on
+  macOS use Finder's *Get Info → Open with → Change All*.
 - **You confirm the defaults.** Modern Windows protects the per-type default
   (UserChoice) and won't let a tool set it silently — hence the Settings step.
 - **Selecting several files** and pressing Enter opens one mpv window per file
   (Encore doesn't add single-instance playlist queueing). Open a folder, or drag
   files onto one mpv window, to build a single playlist.
 - Re-run **Register** after moving `mpv.exe` to update the path.
+
+## Linux
+
+`register-file-associations.sh` sets mpv as your per-user default (via
+`xdg-mime`, i.e. `~/.config/mimeapps.list`) for every MIME type listed in the
+`mpv.desktop` your mpv package installed. No root needed.
+
+```sh
+./register-file-associations.sh               # claim types with no default yet
+./register-file-associations.sh --override    # also take types another app owns
+./register-file-associations.sh --unregister  # restore the previous defaults
+./register-file-associations.sh --dry-run     # print what would change
+```
+
+Like the Windows tool it is non-destructive by default, and every handler it
+displaces is recorded in `~/.local/share/encore/mime-backup.tsv` so
+`--unregister` can put it back (types you've since pointed elsewhere are left
+alone).
