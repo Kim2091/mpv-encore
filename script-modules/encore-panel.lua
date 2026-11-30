@@ -2,10 +2,9 @@
 --
 -- This is the rendering/navigation engine extracted from the settings menu so
 -- more than one feature can share the exact same look and behaviour (the
--- settings editor and the shader manager both reference it). It is purely a UI
--- engine: it knows nothing about settings or shaders. A host supplies a "model"
--- describing its items and a few presentation hooks; the defaults reproduce the
--- settings editor's behaviour so that host needs to override almost nothing.
+-- settings editor, shader manager, bookmarks and media info all use it). It is
+-- purely a UI engine: it knows nothing about settings or shaders. A host
+-- supplies a "model" describing its items and a few presentation hooks.
 --
 -- Layout is master–detail:
 --   * left pane  = the category tree ONLY (expand/collapse sub-categories);
@@ -15,23 +14,36 @@
 -- the bright accent selection bar, the inactive one a dim outline.
 --
 -- The model passed to M.open(model) may set:
---   title           header subtitle after "Encore" (default "settings")
+--   title           header subtitle after "Encore"
 --   items           array of host item objects (required)
 --   on_change(item) called after a value commit (default no-op)
 --   category_of(menu,item) -> "a/b/c" tree path     (default item.directory)
+--   category_order         array of category paths to show first, in order
+--   smart_categories       { {name=, filter=fn(menu,item)}, ... } virtual
+--                          categories listed above the tree (e.g. "Changed")
 --   label_of(menu,item)    -> display name          (default prettify(item.name))
---   value_of(menu,item)    -> value string|nil      (default item.value/(unset))
---   marker_of(menu,item)   -> status glyph          (default changed/non-default)
---   hint_of(menu,item)     -> search-row hint       (default item.directory)
---   search_text(menu,item) -> haystack string       (default name+dir+help)
---   visible(menu,item)     -> bool                   (default `depends` logic)
---   detail(menu,item)      -> array of detail blocks (default settings layout)
---   on_activate(menu,item) -> handle ENTER/click     (default settings edit)
+--   value_of(menu,item)    -> value string|nil      (default item.value)
+--   marker_of(menu,item)   -> status glyph          (default none)
+--   hint_of(menu,item)     -> search-row hint       (default its category)
+--   search_text(menu,item) -> haystack string       (default name + category)
+--   visible(menu,item)     -> bool                   (default true)
+--   detail(menu,item)      -> array of detail blocks (default the label)
+--   on_activate(menu,item) -> handle ENTER/click     (default no-op)
+--   on_reset(menu,item)    -> handle Del             (optional)
+--   reset_label            footer word for Del (default "reset")
+--   activate_label         footer word for Enter ("select", "edit", "copy"...)
+--   start_in_list          open focused on the item list
+--   start_category         category path to open at
 --   empty_detail           placeholder when nothing focused
 --
 -- Detail blocks (returned by model.detail) are plain tables:
 --   {t="title", text=}   {t="sub", text=}   {t="gap"}
---   {t="text",  text=, c="text"|"dim"|"faint"}   {t="link", text=, url=}
+--   {t="text",  text=, c="text"|"dim"|"faint"}
+--   {t="link",  text=, url=}       opens url in the browser (click / Ctrl+O)
+--   {t="action", text=, command=}  runs an mpv command (click / Ctrl+O)
+--
+-- Only one Encore panel is open at a time, across all scripts: opening one
+-- closes any other.
 --
 -- Hosts drive custom edit flows from on_activate using the public helpers
 -- menu:choose{...}, menu:ask_text{...} and menu:refresh().
@@ -54,41 +66,42 @@ local function mpv_version()
     return (mp.get_property("mpv-version", "mpv"):gsub("%-g%x+.*$", ""))
 end
 
--- Open a URL in the system browser. Uses a detached subprocess with each
--- platform's canonical "open this in the default handler" launcher — on Windows
--- rundll32's FileProtocolHandler, which is reliable for http(s) URLs (the `run`
--- command + cmd's `start` proved flaky here).
-local function open_url(url)
-    local platform = mp.get_property_native("platform")
-    local args
-    if platform == "windows" then
-        args = { "rundll32.exe", "url.dll,FileProtocolHandler", url }
-    elseif platform == "darwin" then
-        args = { "open", url }
-    else
-        args = { "xdg-open", url }
+local platform = require "encore-platform"
+local open_url = platform.open_url
+
+-- ---------------------------------------------------------------------------
+-- UTF-8 helpers (labels and search text can be non-ASCII)
+-- ---------------------------------------------------------------------------
+
+local function ulen(s)
+    local _, n = tostring(s):gsub("[^\128-\191]", "")
+    return n
+end
+
+-- the first n characters of s
+local function usub(s, n)
+    if n <= 0 then return "" end
+    local count = 0
+    for i = 1, #s do
+        local b = s:byte(i)
+        if b < 128 or b >= 192 then
+            count = count + 1
+            if count > n then return s:sub(1, i - 1) end
+        end
     end
-    mp.msg.verbose("opening url: " .. url)
-    mp.command_native({
-        name = "subprocess",
-        args = args,
-        playback_only = false,
-        detach = true,
-    })
+    return s
+end
+
+-- s without its last character
+local function uchop(s)
+    local i = #s
+    while i > 1 and s:byte(i) >= 128 and s:byte(i) < 192 do i = i - 1 end
+    return s:sub(1, i - 1)
 end
 
 -- ---------------------------------------------------------------------------
--- Default presentation helpers (the settings editor's behaviour)
+-- Model defaults
 -- ---------------------------------------------------------------------------
-
-local function changed(s) return (s.value or "") ~= (s.start_value or "") end
-local function non_default(s) return (s.value or "") ~= (s.default or "") end
-
-local function value_str(s)
-    local v = s.value
-    if v == nil or v == "" then return "(unset)" end
-    return v
-end
 
 -- Words that should render as acronyms / special cases rather than Title-Case.
 local ACRONYM = {
@@ -99,6 +112,9 @@ local ACRONYM = {
     dxva2 = "DXVA2", d3d11va = "D3D11VA", vaapi = "VAAPI", vdpau = "VDPAU",
     cuda = "CUDA", nvdec = "NVDEC", pq = "PQ", hlg = "HLG", av1 = "AV1",
     hevc = "HEVC", ["3d"] = "3D", ["2d"] = "2D", ictcp = "ICtCp", ipt = "IPT",
+    ytdl = "YTDL", ass = "ASS", srt = "SRT", vsync = "VSync", dr = "DR",
+    cscale = "CScale", dscale = "DScale", tscale = "TScale", jxl = "JXL",
+    webp = "WebP", avif = "AVIF", spdif = "S/PDIF",
     -- a couple of friendlier expansions
     exts = "Extensions",
 }
@@ -122,91 +138,28 @@ end
 -- expose prettify to hosts (e.g. for chooser titles) without re-implementing it
 M.prettify = prettify
 
--- The little status glyph shown to the left of a row.
---   *  modified this session   ●  differs from default   (blank otherwise)
-local function setting_marker(s)
-    if changed(s) then return "*" end
-    if non_default(s) then return "●" end
-    return ""
-end
-
-local function truthy(v)
-    v = (tostring(v or "")):lower()
-    return v == "yes" or v == "true" or v == "1"
-end
-
 -- The model defaults. M.open merges the host's model over these so every hook
 -- always resolves. Each takes (menu, item) so hosts can reach menu state.
 local DEFAULTS = {
-    title = "settings",
+    title = "",
     version = ENCORE_VERSION,
+    activate_label = "select",
     on_change = function() end,
     empty_detail = "Select an item to see its description.",
 
-    category_of = function(_, item) return item.directory or "" end,
+    category_of = function(_, item) return item.directory or item.cat or "" end,
     label_of    = function(_, item) return prettify(item.name) end,
-    value_of    = function(_, item) return value_str(item) end,
-    marker_of   = function(_, item) return setting_marker(item) end,
-    hint_of     = function(_, item) return item.directory or "" end,
-
-    search_text = function(_, item)
-        return (item.name .. " " .. (item.directory or "") .. " " .. (item.help or "")):lower()
+    value_of    = function(_, item) return item.value end,
+    marker_of   = function() return "" end,
+    hint_of     = function(menu, item) return menu.model.category_of(menu, item) end,
+    search_text = function(menu, item)
+        return (tostring(item.name) .. " " .. menu.model.category_of(menu, item)):lower()
     end,
-
-    -- A setting may declare `depends = <other item name>`; shown only while that
-    -- other item is currently truthy (master/sub toggles).
-    visible = function(menu, item)
-        if not item.depends then return true end
-        local dep = menu.by_name[item.depends]
-        if not dep then return true end            -- unknown dependency: don't hide
-        return truthy(dep.value or dep.default)
+    visible     = function() return true end,
+    detail      = function(menu, item)
+        return { { t = "title", text = menu:label(item) } }
     end,
-
-    -- The settings editor's detail panel: friendly name, raw name, value, help,
-    -- meta line, and a clickable manual link.
-    detail = function(menu, s)
-        local b = {}
-        b[#b + 1] = { t = "title", text = prettify(s.name) }
-        b[#b + 1] = { t = "sub", text = s.name }
-        b[#b + 1] = { t = "gap" }
-        b[#b + 1] = { t = "text", text = "value:  " .. value_str(s) }
-        if s.help and s.help ~= "" then
-            b[#b + 1] = { t = "gap" }
-            b[#b + 1] = { t = "text", text = (s.help:gsub("/n", " ")) }
-        end
-        b[#b + 1] = { t = "gap" }
-        local meta = {}
-        if s.default and s.default ~= "" then meta[#meta + 1] = "default: " .. s.default end
-        if s.type and s.type ~= "" then meta[#meta + 1] = "type: " .. s.type end
-        meta[#meta + 1] = "file: " .. (s.file or "?")
-        b[#b + 1] = { t = "text", text = table.concat(meta, "      "), c = "dim" }
-        if s.url and s.url ~= "" then
-            b[#b + 1] = { t = "link", text = s.url, url = s.url }
-        end
-        return b
-    end,
-
-    -- The settings editor's edit flow: combobox for option-kind, free text else.
-    on_activate = function(menu, s)
-        if s.kind == "option" then
-            local opts = {}
-            for _, o in ipairs(s.options) do
-                opts[#opts + 1] = { label = o.text or o.name, value = o.name, help = o.help }
-            end
-            menu:choose{
-                title = "Choose: " .. prettify(s.name),
-                options = opts, current = s.value,
-                detail_item = s, return_item = s,
-                on_pick = function(v) s.value = v; menu.on_change(s) end,
-            }
-        else
-            local hint = s.type and (" [" .. s.type .. "]") or ""
-            menu:ask_text{
-                prompt = s.name .. hint, default = s.value, return_item = s,
-                on_submit = function(text) s.value = text; menu.on_change(s) end,
-            }
-        end
-    end,
+    on_activate = function() end,
 }
 
 -- ---------------------------------------------------------------------------
@@ -216,11 +169,18 @@ local DEFAULTS = {
 local function build_tree(menu)
     local root = { name = "", path = "", children = {}, order = {}, settings = {},
                    depth = -1, expanded = true }
-    for _, s in ipairs(menu.settings) do
-        local node = root
-        local path = ""
-        local depth = 0
-        for part in (menu.model.category_of(menu, s) or ""):gmatch("[^/]+") do
+
+    -- virtual categories first: their items are computed by a filter
+    for _, sc in ipairs(menu.model.smart_categories or {}) do
+        root.children[sc.name] = { name = sc.name, path = sc.name, children = {},
+            order = {}, settings = {}, depth = 0, expanded = false, parent = root,
+            filter = sc.filter, smart = true }
+        root.order[#root.order + 1] = sc.name
+    end
+
+    local function node_for(cat)
+        local node, path, depth = root, "", 0
+        for part in (cat or ""):gmatch("[^/]+") do
             path = path == "" and part or (path .. "/" .. part)
             if not node.children[part] then
                 local child = { name = part, path = path, children = {}, order = {},
@@ -232,8 +192,31 @@ local function build_tree(menu)
             node = node.children[part]
             depth = depth + 1
         end
+        return node
+    end
+
+    -- a fixed category order, when the host gives one
+    for _, cat in ipairs(menu.model.category_order or {}) do node_for(cat) end
+    for _, s in ipairs(menu.settings) do
+        local node = node_for(menu.model.category_of(menu, s))
         node.settings[#node.settings + 1] = s
     end
+
+    -- drop pre-created categories that ended up with nothing in them
+    local function prune(node)
+        local keep = {}
+        for _, name in ipairs(node.order) do
+            local c = node.children[name]
+            prune(c)
+            if c.smart or #c.settings > 0 or #c.order > 0 then
+                keep[#keep + 1] = name
+            else
+                node.children[name] = nil
+            end
+        end
+        node.order = keep
+    end
+    prune(root)
     return root
 end
 
@@ -246,20 +229,45 @@ Menu.__index = Menu
 
 local VISIBLE_ROWS = 16
 
+-- The menu this script currently has open (one per script; and via the
+-- broadcast below, one across all Encore scripts).
+local current
+
+local function index_items(self)
+    -- name -> item, for resolving `depends` (conditional visibility)
+    self.by_name = {}
+    for _, s in ipairs(self.settings) do
+        if s.name and self.by_name[s.name] == nil then self.by_name[s.name] = s end
+    end
+end
+
+local function expand_top(tree)
+    for _, name in ipairs(tree.order) do
+        local c = tree.children[name]
+        if not c.smart then c.expanded = true end
+    end
+end
+
+-- Another Encore script opened its panel: close ours.
+mp.register_script_message("encore-panel-opened", function(sender)
+    if sender ~= mp.get_script_name() and current and not current.closed then
+        current:close()
+    end
+end)
+
 function M.open(model)
     local self = setmetatable({}, Menu)
     self.model = setmetatable(model or {}, { __index = DEFAULTS })
     self.settings = self.model.items or {}
     self.on_change = self.model.on_change
-    -- name -> item, for resolving `depends` (conditional visibility)
-    self.by_name = {}
-    for _, s in ipairs(self.settings) do self.by_name[s.name] = s end
+    index_items(self)
     self.tree = build_tree(self)
     -- Friendlier default: expand the top level of categories so the user sees
     -- the major sections at a glance (their sub-categories stay collapsed).
-    for _, name in ipairs(self.tree.order) do
-        self.tree.children[name].expanded = true
-    end
+    expand_top(self.tree)
+    current = self
+    -- every other Encore script closes its panel when it sees this
+    mp.commandv("script-message", "encore-panel-opened", mp.get_script_name())
     self.query = ""
     self.focus = "tree"              -- "tree" | "list"
     self.mode = "browse"             -- "browse" | "options" | "search"
@@ -281,8 +289,24 @@ function M.open(model)
     -- Some menus (a single category, e.g. bookmarks) read better opening straight
     -- in the item list rather than on the one-entry tree.
     if self.model.start_in_list and #self.list_rows > 0 then self.focus = "list" end
+    if self.model.start_category then self:select_category(self.model.start_category) end
     self:render()
     return self
+end
+
+-- Expand to a category path ("Audio/Loudness") and focus its items.
+function Menu:select_category(path)
+    local node = self.tree
+    for part in path:gmatch("[^/]+") do
+        node = node.children[part]
+        if not node then return false end
+        if node.parent then node.parent.expanded = true end
+    end
+    self:rebuild_tree()
+    if not self:select_node(node) then return false end
+    self:rebuild_list()
+    if #self.list_rows > 0 then self.focus = "list" end
+    return true
 end
 
 -- Convenience wrappers so render/list code reads cleanly.
@@ -342,15 +366,40 @@ function Menu:rebuild_list(keep_sel)
         end
     elseif self.query ~= "" then
         local q = self.query:lower()
-        for _, s in ipairs(self.settings) do
+        -- rank: exact name, name prefix, name/label contains, then any match
+        -- (help text, choices); file order within each rank
+        local function rank(s)
+            local n = tostring(s.name or ""):lower()
+            local l = tostring(self:label(s)):lower()
+            if n == q or l == q then return 0 end
+            if n:sub(1, #q) == q or l:sub(1, #q) == q then return 1 end
+            if n:find(q, 1, true) or l:find(q, 1, true) then return 2 end
+            return 3
+        end
+        local hits = {}
+        for i, s in ipairs(self.settings) do
             if self:visible(s) and self.model.search_text(self, s):find(q, 1, true) then
-                rows[#rows + 1] = { kind = "setting", ref = s,
-                    marker = self:mark(s), hint = self.model.hint_of(self, s) }
+                hits[#hits + 1] = { s = s, r = rank(s), i = i }
             end
+        end
+        table.sort(hits, function(a, b)
+            if a.r ~= b.r then return a.r < b.r end
+            return a.i < b.i
+        end)
+        for _, h in ipairs(hits) do
+            rows[#rows + 1] = { kind = "setting", ref = h.s,
+                marker = self:mark(h.s), hint = self.model.hint_of(self, h.s) }
         end
     else
         local node = self:current_node()
-        if node then
+        if node and node.filter then
+            for _, s in ipairs(self.settings) do
+                if self:visible(s) and node.filter(self, s) then
+                    rows[#rows + 1] = { kind = "setting", ref = s, marker = self:mark(s),
+                                        hint = self.model.hint_of(self, s) }
+                end
+            end
+        elseif node then
             for _, s in ipairs(node.settings) do
                 if self:visible(s) then
                     rows[#rows + 1] = { kind = "setting", ref = s, marker = self:mark(s) }
@@ -390,11 +439,18 @@ local function wrap(text, width)
     local out = {}
     for paragraph in (text .. "\n"):gmatch("(.-)\n") do
         local line = ""
-        for word in paragraph:gmatch("%S+") do
-            if #line + #word + 1 > width then
+        for w in paragraph:gmatch("%S+") do
+            local word = w
+            -- hard-break words too long for a line (paths, URLs)
+            while ulen(word) > width do
+                if line ~= "" then out[#out + 1] = line; line = "" end
+                out[#out + 1] = usub(word, width)
+                word = word:sub(#usub(word, width) + 1)
+            end
+            if line ~= "" and ulen(line) + ulen(word) + 1 > width then
                 out[#out + 1] = line
                 line = word
-            else
+            elseif word ~= "" then
                 line = line == "" and word or (line .. " " .. word)
             end
         end
@@ -436,9 +492,9 @@ local C_SETVAL   = "&H9D9D9D&"  -- item value (dimmer)
 -- Truncate a plain string to at most `n` characters, appending an ellipsis.
 local function truncate(s, n)
     s = tostring(s)
-    if #s <= n then return s end
+    if ulen(s) <= n then return s end
     if n <= 1 then return "…" end
-    return s:sub(1, n - 1) .. "…"
+    return usub(s, n - 1) .. "…"
 end
 
 -- Breadcrumb for the selected category, e.g. "Video › libplacebo › Debanding".
@@ -458,17 +514,24 @@ function Menu:render()
 
     local function I(v) return math.floor(v + 0.5) end
 
-    -- overall panel box
-    local boxL = I(osd_w * 0.05)
-    local boxR = I(osd_w * 0.95)
-    local boxT = I(osd_h * 0.06)
-    local boxB = I(osd_h * 0.94)
-    local pad  = I(osd_h * 0.03)
+    -- Text scales with the window, but never below a readable size: in a small
+    -- window the fonts stop shrinking and the panel uses more of the window.
+    local hidpi = mp.get_property_number("display-hidpi-scale", 1) or 1
+    local S = math.max(osd_h, 600 * hidpi)
+    local small = S > osd_h
+    local mx, my = small and 0.015 or 0.05, small and 0.015 or 0.06
 
-    local fs       = I(osd_h / 32)        -- list rows
-    local title_fs = I(osd_h / 22)        -- header
-    local help_fs  = I(osd_h / 34)        -- description text
-    local foot_fs  = I(osd_h / 44)
+    -- overall panel box
+    local boxL = I(osd_w * mx)
+    local boxR = I(osd_w * (1 - mx))
+    local boxT = I(osd_h * my)
+    local boxB = I(osd_h * (1 - my))
+    local pad  = I(S * (small and 0.02 or 0.03))
+
+    local fs       = I(S / 32)        -- list rows
+    local title_fs = I(S / 22)        -- header
+    local help_fs  = I(S / 34)        -- description text
+    local foot_fs  = I(S / 44)
     local rowH     = I(fs * 1.5)
     -- approximate average glyph width for truncation maths
     local glyphW   = fs * 0.52
@@ -681,14 +744,14 @@ function Menu:render()
             local nm = self:label(s)
             local val = self:val(s) or ""
             -- reserve room for the search category hint if present
-            local hintLen = (row.hint and row.hint ~= "") and (math.min(#row.hint, 22) + 3) or 0
+            local hintLen = (row.hint and row.hint ~= "") and (math.min(ulen(row.hint), 22) + 3) or 0
             local budget = avail - 2 - hintLen
             local nmShown = nm
-            if #nm + 3 + #val > budget then
-                local valBudget = math.max(6, math.floor((budget - #nm - 3)))
+            if ulen(nm) + 3 + ulen(val) > budget then
+                local valBudget = math.max(6, math.floor((budget - ulen(nm) - 3)))
                 if valBudget < 8 then
                     nmShown = truncate(nm, budget - 6)
-                    valBudget = math.max(4, budget - #nmShown - 3)
+                    valBudget = math.max(4, budget - ulen(nmShown) - 3)
                 end
                 val = truncate(val, valBudget)
             end
@@ -758,22 +821,25 @@ function Menu:render()
     -- FOOTER — context-sensitive key hints
     -- =====================================================================
     local hint
+    local act = self.model.activate_label
+    local del = self.model.on_reset and ("    Del " .. (self.model.reset_label or "reset")) or ""
     if self.mode == "options" then
         hint = "↑↓ move    Enter choose    ←/Esc cancel"
     elseif self.query ~= "" then
-        hint = "↑↓ move    Enter edit    type to refine    Backspace clear    Esc close"
+        hint = "↑↓ move    Enter " .. act .. del .. "    type to refine    Esc clear search"
     elseif self.focus == "tree" then
-        hint = "↑↓ category    →/Enter expand · enter items    ← collapse · parent    type to search    Esc close"
+        hint = "↑↓ category    →/Enter open    ← collapse · parent    type to search    Esc close"
     else
-        hint = "↑↓ item    Enter edit    ←/Esc back    type to search"
+        hint = "↑↓ item    Enter " .. act .. del .. "    ←/Esc back    type to search"
     end
     -- mention help scrolling when the description overflows its pane
     if (self.help_max_scroll or 0) > 0 and self.mode ~= "options" then
         hint = hint .. "    ⇧↑↓/wheel scroll help"
     end
     -- mention the manual link when the focused item has one
-    if self.url_value and self.mode ~= "options" then
-        hint = hint .. "    Ctrl+O open link"
+    if self.link and self.mode ~= "options" then
+        hint = hint .. (self.link.command and ("    Ctrl+O " .. self.link.text_short)
+                                          or "    Ctrl+O open link")
     end
     local footTextY = I((footSepY + (boxB - pad)) / 2)
     a:new_event()
@@ -797,8 +863,12 @@ end
 -- Bottom-right pane: detail/help for the focused item, built from model blocks.
 function Menu:render_detail(a, x, top, w, bot, title_fs, help_fs, fs)
     local function I(v) return math.floor(v + 0.5) end
-    local cols = math.max(16, math.floor(w / (help_fs * 0.52)))
+    local cols = math.max(16, math.floor(w / (help_fs * 0.47)))
     local paneH = bot - top
+
+    -- clickable-link state, recomputed each render
+    self.link = nil
+    self.url_rect = nil
 
     local s = self:focused_setting()
     if not s then
@@ -807,10 +877,6 @@ function Menu:render_detail(a, x, top, w, bot, title_fs, help_fs, fs)
             x, top, help_fs, C_FAINT, ass_escape(self.model.empty_detail)))
         return
     end
-
-    -- clickable-URL state, recomputed each render
-    self.url_value = nil
-    self.url_rect = nil
 
     -- turn the model's detail blocks into wrapped, coloured lines
     local lines = {}
@@ -833,11 +899,17 @@ function Menu:render_detail(a, x, top, w, bot, title_fs, help_fs, fs)
                                   colour = C_ACCENT, fs = title_fs, bold = true }
         elseif blk.t == "sub" then
             lines[#lines + 1] = { text = ass_escape(blk.text), colour = C_FAINT, fs = help_fs }
-        elseif blk.t == "link" then
-            self.url_value = blk.url
-            url_first = #lines + 1
-            add(ass_escape(blk.text), C_LINK, help_fs, false, true)
-            url_last = #lines
+        elseif blk.t == "link" or blk.t == "action" then
+            -- one clickable link per pane; the first one wins
+            if not self.link then
+                self.link = { url = blk.url, command = blk.command,
+                              text_short = ((blk.text or ""):gsub("…$", ""):lower()) }
+                url_first = #lines + 1
+                add(ass_escape(blk.text), C_LINK, help_fs, false, true)
+                url_last = #lines
+            else
+                add(ass_escape(blk.text), C_DIM, help_fs)
+            end
         else -- "text"
             add(ass_escape(blk.text), colour_of(blk.c), help_fs)
         end
@@ -1043,6 +1115,7 @@ function Menu:ask_text(o)
     self:unbind_keys()
     local submitted, value = false, nil
     input.get({
+        id = "encore/" .. (o.id or o.prompt or ""),
         prompt = (o.prompt or "") .. ":",
         default_text = o.default or "",
         submit = function(text)
@@ -1072,8 +1145,7 @@ end
 -- category are preserved by path where possible.
 function Menu:reload(items)
     if items then self.model.items = items; self.settings = items end
-    self.by_name = {}
-    for _, s in ipairs(self.settings) do self.by_name[s.name] = s end
+    index_items(self)
 
     -- remember expanded category paths and the selected category path
     local exp = {}
@@ -1089,7 +1161,7 @@ function Menu:reload(items)
     local sel_path = sel_node and sel_node.path
 
     self.tree = build_tree(self)
-    for _, name in ipairs(self.tree.order) do self.tree.children[name].expanded = true end
+    expand_top(self.tree)
     local function restore(node)
         for _, name in ipairs(node.order) do
             local c = node.children[name]
@@ -1142,26 +1214,23 @@ end
 
 function Menu:type_char(c)
     if self.mode == "options" then return end   -- typing doesn't filter choices
-    self.query = self.query .. c
+    self:set_query(self.query .. c)
+end
+
+function Menu:set_query(q)
+    self.query = q
     self.list_sel = 1
     self.list_scroll = 0
     self:rebuild_list()
-    self:enter_search_if_needed()
+    if q == "" then self.focus = "tree" else self:enter_search_if_needed() end
     self:render()
 end
 
+function Menu:clear_search() self:set_query("") end
+
 function Menu:backspace()
-    if self.mode == "options" then return end
-    if self.query ~= "" then
-        self.query = self.query:sub(1, -2)
-        self.list_sel = 1
-        self.list_scroll = 0
-        self:rebuild_list()
-        if self.query == "" then
-            self.focus = "tree"
-        end
-        self:render()
-    end
+    if self.mode == "options" or self.query == "" then return end
+    self:set_query(uchop(self.query))
 end
 
 -- ---------------------------------------------------------------------------
@@ -1230,16 +1299,7 @@ function Menu:on_left()
         local ri = self.choose_state and self.choose_state.return_item
         self:exit_options(ri)
     elseif self.focus == "list" then
-        if self.query ~= "" then
-            self.query = ""
-            self.list_sel = 1
-            self.list_scroll = 0
-            self.focus = "tree"
-            self:rebuild_list()
-            self:render()
-        else
-            self:list_back()
-        end
+        if self.query ~= "" then self:clear_search() else self:list_back() end
     else
         self:tree_back()
     end
@@ -1250,18 +1310,30 @@ function Menu:on_esc()
         local ri = self.choose_state and self.choose_state.return_item
         self:exit_options(ri)
     elseif self.focus == "list" then
-        if self.query ~= "" then
-            self.query = ""
-            self.list_sel = 1
-            self.list_scroll = 0
-            self.focus = "tree"
-            self:rebuild_list()
-            self:render()
-        else
-            self:list_back()
-        end
+        if self.query ~= "" then self:clear_search() else self:list_back() end
     else
         self:close()
+    end
+end
+
+function Menu:on_home_end(to_end)
+    if self.focus == "list" or self.mode == "options" then
+        if #self.list_rows == 0 then return end
+        self.list_sel = to_end and #self.list_rows or 1
+    else
+        if #self.tree_rows == 0 then return end
+        self.tree_sel = to_end and #self.tree_rows or 1
+        self:rebuild_list()
+    end
+    self:render()
+end
+
+function Menu:on_delete()
+    if self.mode == "options" or not self.model.on_reset then return end
+    local row = self.list_rows[self.list_sel]
+    if (self.focus == "list" or self.query ~= "") and row and row.kind == "setting" then
+        self.model.on_reset(self, row.ref)
+        self:refresh()
     end
 end
 
@@ -1321,9 +1393,9 @@ function Menu:on_mouse_click()
     end
     if not x then return end
     local ur = self.url_rect
-    if self.url_value and ur and x >= ur.x0 and x <= ur.x1
+    if self.link and ur and x >= ur.x0 and x <= ur.x1
         and y >= ur.y0 and y <= ur.y1 then
-        open_url(self.url_value)
+        self:activate_link()
         return
     end
     local pane, idx = self:hit_test(x, y)
@@ -1350,41 +1422,64 @@ function Menu:on_mouse_click()
     end
 end
 
-function Menu:open_focused_url()
-    local s = self:focused_setting()
-    if s and s.url and s.url ~= "" then open_url(s.url) end
+-- Ctrl+O / click on the detail pane's link: open a URL, or close the panel and
+-- run an mpv command (used to jump between panels).
+function Menu:activate_link()
+    local l = self.link
+    if not l then return end
+    if l.command then
+        self:close()
+        mp.command(l.command)
+    elseif l.url and l.url ~= "" then
+        open_url(l.url)
+    end
 end
 
 -- ---------------------------------------------------------------------------
 -- Key bindings
 -- ---------------------------------------------------------------------------
 
-local PRINTABLE = "abcdefghijklmnopqrstuvwxyz0123456789-_."
+-- Every forced binding the panel holds while open. One table drives both
+-- bind_keys and unbind_keys, so they can't drift apart.
+local function binding_table(self)
+    return {
+        { "DOWN", "down", function() self:on_down() end, true },
+        { "UP", "up", function() self:on_up() end, true },
+        { "PGDWN", "pgdn", function() self:on_page(1) end, true },
+        { "PGUP", "pgup", function() self:on_page(-1) end, true },
+        { "HOME", "home", function() self:on_home_end(false) end },
+        { "END", "end", function() self:on_home_end(true) end },
+        { "Shift+DOWN", "hdown", function() self:help_scroll_by(1) end, true },
+        { "Shift+UP", "hup", function() self:help_scroll_by(-1) end, true },
+        { "ENTER", "enter", function() self:on_enter() end },
+        { "KP_ENTER", "kpenter", function() self:on_enter() end },
+        { "RIGHT", "right", function() self:on_right() end },
+        { "LEFT", "left", function() self:on_left() end },
+        { "ESC", "esc", function() self:on_esc() end },
+        { "BS", "bs", function() self:backspace() end, true },
+        { "Ctrl+BS", "cbs", function() self:clear_search() end },
+        { "DEL", "del", function() self:on_delete() end },
+        { "Ctrl+o", "openurl", function() self:activate_link() end },
+        { "MBTN_RIGHT", "rclick", function() self:on_esc() end },
+        -- swallow keys that would otherwise reach mpv's own bindings
+        { "TAB", "tab", function() end },
+        { "MBTN_LEFT_DBL", "dblclick", function() end },
+    }
+end
 
 function Menu:bind_keys()
-    local function bind(key, name, fn, rep)
-        mp.add_forced_key_binding(key, "uimenu_" .. name, fn,
-            rep and { repeatable = true } or nil)
+    for _, b in ipairs(binding_table(self)) do
+        mp.add_forced_key_binding(b[1], "uimenu_" .. b[2], b[3],
+            b[4] and { repeatable = true } or nil)
     end
-
-    bind("DOWN", "down", function() self:on_down() end, true)
-    bind("UP", "up", function() self:on_up() end, true)
-    bind("PGDWN", "pgdn", function() self:on_page(1) end, true)
-    bind("PGUP", "pgup", function() self:on_page(-1) end, true)
-    bind("Shift+DOWN", "hdown", function() self:help_scroll_by(1) end, true)
-    bind("Shift+UP", "hup", function() self:help_scroll_by(-1) end, true)
-    bind("ENTER", "enter", function() self:on_enter() end)
-    bind("RIGHT", "right", function() self:on_right() end)
-    bind("ESC", "esc", function() self:on_esc() end)
-    bind("LEFT", "left", function() self:on_left() end)
-    bind("BS", "bs", function() self:backspace() end, true)
-    bind("SPACE", "space", function() self:type_char(" ") end, true)
-    bind("Ctrl+o", "openurl", function() self:open_focused_url() end)
-
-    for i = 1, #PRINTABLE do
-        local c = PRINTABLE:sub(i, i)
-        bind(c, "key_" .. i, function() self:type_char(c) end, true)
-    end
+    -- all printable text (any case, punctuation, non-ASCII) feeds the search,
+    -- the same mechanism console.lua uses
+    mp.add_forced_key_binding("ANY_UNICODE", "uimenu_text", function(e)
+        if (e.event == "down" or e.event == "repeat" or e.event == "press")
+            and e.key_text and e.key_text ~= "" then
+            self:type_char(e.key_text)
+        end
+    end, { complex = true, repeatable = true })
 
     mp.add_forced_key_binding("WHEEL_DOWN", "uimenu_wdown",
         function(e) self:on_wheel(1, e) end, { complex = true })
@@ -1393,24 +1488,39 @@ function Menu:bind_keys()
     mp.add_forced_key_binding("MBTN_LEFT", "uimenu_click",
         function(e) if e.event == "down" then self:on_mouse_click() end end,
         { complex = true })
-    self._mouse_cb = function(_, pos)
-        if pos and pos.x then self:on_mouse_move(pos.x, pos.y) end
+
+    self._observers = {}
+    local function observe(prop, kind, fn)
+        mp.observe_property(prop, kind, fn)
+        self._observers[#self._observers + 1] = fn
     end
-    mp.observe_property("mouse-pos", "native", self._mouse_cb)
+    observe("mouse-pos", "native", function(_, pos)
+        if pos and pos.x then self:on_mouse_move(pos.x, pos.y) end
+    end)
+    -- re-layout when the window is resized
+    observe("osd-dimensions", "native", function()
+        if not self.closed then self:render() end
+    end)
+    -- step aside when mpv's console or context menu opens (they'd fight over
+    -- the same keys). Ignore the initial value: only a change to open counts.
+    for _, prop in ipairs({ "user-data/mpv/console/open", "user-data/mpv/context-menu/open" }) do
+        local seen = false
+        observe(prop, "bool", function(_, v)
+            if seen and v then self:close() end
+            seen = true
+        end)
+    end
 end
 
 function Menu:unbind_keys()
-    for _, n in ipairs({ "down", "up", "wdown", "wup", "pgdn", "pgup", "enter",
-                         "right", "esc", "left", "bs", "space", "hdown", "hup",
-                         "click", "openurl" }) do
+    for _, b in ipairs(binding_table(self)) do
+        mp.remove_key_binding("uimenu_" .. b[2])
+    end
+    for _, n in ipairs({ "text", "wdown", "wup", "click" }) do
         mp.remove_key_binding("uimenu_" .. n)
     end
-    for i = 1, #PRINTABLE do
-        mp.remove_key_binding("uimenu_key_" .. i)
-    end
-    if self._mouse_cb then
-        mp.unobserve_property(self._mouse_cb)
-    end
+    for _, fn in ipairs(self._observers or {}) do mp.unobserve_property(fn) end
+    self._observers = nil
 end
 
 function Menu:close()
@@ -1418,6 +1528,7 @@ function Menu:close()
     self.closed = true
     self:unbind_keys()
     self.overlay:remove()
+    if current == self then current = nil end
 end
 
 return M
