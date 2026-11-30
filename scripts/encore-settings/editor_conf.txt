@@ -3190,21 +3190,11 @@ option = auto  Only when the window has no border.
 option = yes
 option = no
 
-name = font_size
-file = script-opts/context_menu
-os = linux,darwin
+name = menu-font-size
+file = encore
 directory = Interface/Context Menu
-help = <number> Font size of the right-click menu that mpv draws itself (Linux, macOS). Encore ships 16. mpv default: 14
-
-name = scale_with_window
-file = script-opts/context_menu
-os = linux,darwin
-directory = Interface/Context Menu
-help = Scale the right-click menu with the window height. Encore ships no, so the menu keeps a constant, readable size.
-default = auto
-option = auto  Follow osd-scale-by-window.
-option = yes
-option = no
+notify = encore_menu reload
+help = <number> How big the right-click menu is (Linux, macOS; Windows uses its native menu). This is the font size in a 720-pixel-tall window: the menu grows with the window up to 1.6 times this, and never shrinks below it. Applies the next time the menu opens. Default: 18
 
 name = load-stats-overlay
 file = mpv
