@@ -1,91 +1,96 @@
 # encore-settings
 
-mpv.net's settings menu, recreated for **vanilla mpv** as a pure-Lua script — no
-.NET, no external dependencies, and nothing to rebase when mpv updates (it lives
-outside the mpv source tree and uses only the stable scripting API).
+A graphical settings editor for **vanilla mpv**, as a pure-Lua script. It began
+as a recreation of mpv.net's config editor and uses the same data-driven
+format. It has no external dependencies and nothing to rebase when mpv updates,
+because it lives outside the mpv source tree and uses only the stable scripting
+API.
 
-It reproduces mpv.net's data-driven config editor: 161 setting definitions —
-146 real mpv / libplacebo options, plus 15 Encore controls (seven `file =
-encore` toggles the encore-remember helper reads — a master plus six per-aspect
-toggles it reveals; six loudness presets and a `loudness-remember` toggle the
-encore-audio helper reads; and one live `loudness-mode` control) — organised
-into a category tree, with live search, live-apply, and comment-preserving
-writes to `mpv.conf`.
+It has 472 setting definitions:
+
+| file | count | what |
+|---|---|---|
+| `mpv` | 359 | mpv options, written to `mpv.conf` |
+| `libplacebo` | 72 | raw `libplacebo-opts` entries (gpu-next) |
+| `script-opts/osc` | 18 | the on-screen controller, written to `script-opts/osc.conf` |
+| `encore` | 17 | Encore's own options, in `encore.conf` |
+| `live` | 1 | the loudness mode, a live control |
+| (none) | 5 | rows that open another panel or file |
+
+22 definitions are platform-specific, and options this mpv build doesn't have
+are hidden, so a Linux build shows about 457.
 
 ## Install
 
-Copy the `encore-settings/` folder into mpv's scripts directory:
-
-- Windows: `%APPDATA%\mpv\scripts\encore-settings\`
-- Linux/macOS: `~/.config/mpv/scripts/encore-settings/`
-
-Then open it from **right-click → Settings** (the bundled `menu.conf`), or bind
-a key yourself — the package ships no `input.conf`:
+Copy the `encore-settings/` folder into mpv's scripts directory, together with
+`script-modules/` (see the main README), then open it from **right-click →
+Settings**, or bind a key:
 
 ```
 c  script-binding encore_settings/open
 ```
 
-(or trigger it via `script-message-to encore_settings open`).
+`script-message-to encore_settings open Audio/Loudness` opens it at a
+category.
 
 ## Usage
 
-A custom OSD menu (`script-modules/encore-panel.lua`, a shared two-pane renderer
-also used by the shader manager) drawn with ASS, so it can show a live
-description panel — what mpv.net's GUI did, which mpv's built-in console menu
-can't.
+- **↑ / ↓** move, **→ / Enter** open, **← / Esc** go back, **Home / End**, PgUp /
+  PgDn. Mouse: hover, click, wheel; right-click or a click outside goes back /
+  closes.
+- **Type anywhere** to search every setting, including each choice's name and
+  help (typing "vaapi" finds `hwdec`). Ctrl+Backspace clears the search.
+- **Enter** edits: yes/no settings toggle in place, choices open a list, folder
+  and file settings offer a native picker, and everything else opens a text field.
+- **Del** resets the focused setting to mpv's default.
+- **Ctrl+O** (or a click) opens the setting's page in the mpv manual.
+- **Changed** at the top of the tree lists every setting you have set. `*` marks
+  a setting changed in this session, `●` one that differs from mpv's default.
 
-- **↑ / ↓** move, **Enter** select, **← / Backspace** go back a level, **Esc**
-  close. PgUp/PgDn page; the mouse wheel scrolls (fast flicks included).
-- **Mouse:** hover to highlight, click a category to expand/collapse, click a
-  setting to edit, click outside the panel to close.
-- **Just type** to search — it filters across *every* setting in every category
-  at once (each result shows its category), not just the current level.
-- A two-pane layout: the settings list on the left, and a **help panel on the
-  right** that always shows the highlighted setting's help text, current value,
-  default, and mpv manual URL.
-- Pick a setting to change it: option settings show a choice list; text / number
-  / color / folder settings open a text field.
-- Changes apply live and are written to `mpv.conf` immediately, preserving your
-  existing comments, sections, and formatting. Only non-default values are saved.
+Changes are checked by mpv before anything is saved: a value mpv rejects shows
+an error and is not written. Accepted changes apply live and are written to
+`mpv.conf` straight away. Your comments, profiles and formatting are kept, lines
+you didn't touch are written back exactly as they were, and only non-default
+values are saved. The file is re-read before every write, so edits made by hand
+(or by the shader manager) are never overwritten.
 
-## How it maps to mpv.net
+## `editor_conf.txt` format
 
-| mpv.net (C# / WPF)                | here (Lua)        |
-|-----------------------------------|-------------------|
-| `Resources/editor_conf.txt`       | `editor_conf.txt` (copied verbatim — same source of truth) |
-| `Conf.cs` (`ConfParser`, `LoadConf`) | `conf.lua`     |
-| `ConfWindow` config I/O (`LoadConf`/`GetContent`/`EscapeValue`/libplacebo) | `conffile.lua` |
-| `ConfWindow` + WPF controls + search | `encore-panel.lua` (shared ASS-drawn two-pane menu) |
-| app wiring / live-apply / save    | `main.lua`        |
+Blank-line-separated blocks of `key = value` lines, one per setting.
 
-Because `editor_conf.txt` is kept in mpv.net's format, future additions to
-mpv.net's setting list can be cross-ported by copying the relevant blocks.
+| key | meaning |
+|---|---|
+| `name` | the option name (required) |
+| `file` | where it's stored: `mpv`, `libplacebo`, `encore`, `script-opts/<id>`, `live` |
+| `directory` | category path, e.g. `Video/Scaling` |
+| `help` | description; `\n` for a line break |
+| `default` | mpv's default (a value equal to it is not written) |
+| `option` | a choice: `option = <value>  <help>`; makes the setting a list |
+| `option-windows`, `option-linux`, `option-darwin` | a choice shown only on that platform |
+| `os` | `windows`, `linux`, `darwin` (comma list): hide the setting elsewhere |
+| `type` | `color`, `folder`, `file` (pickers / hints for free text) |
+| `recommended` | Encore's suggested value, shown next to the default |
+| `restart` | `yes` if a change only applies after restarting mpv |
+| `depends` | show only while the named setting is on |
+| `command` | an action row: Enter runs this mpv command (no value) |
+| `url` | manual link; mpv options get one automatically |
+| `property`, `message`, `notify` | live controls owned by a feature script (see `conf.lua`) |
+| `width`, `option-name-width` | legacy layout hints from mpv.net |
 
-## The `file = encore` options
+`tests/test_logic.lua` checks every `file = mpv` definition against the running
+mpv: the option exists, each choice is valid, and the default matches.
 
-Most former package-specific options are now provided by **native mpv** —
-recent files (`--save-watch-history`), auto-load folder (`--autocreate-playlist`),
-resume position (`--save-position-on-quit`), window sizing (`--autofit` /
-`--geometry`) — so the editor exposes those real options and writes to `mpv.conf`.
+## Encore's own options (`file = encore`)
 
-Seven `file = encore` toggles remain, read by the **encore-remember** script
-(which persists the matching properties to `mpv.conf` on quit — something no
-single native option does). A master, **`remember-state`** (default off), turns
-the feature on; six per-aspect toggles — **`remember-volume`** (volume + mute),
-**`remember-fullscreen`**, **`remember-border`**, **`remember-ontop`**,
-**`remember-window-scale`** and **`remember-audio-device`** — `depend` on it, so
-the editor only shows them once the master is on, and each defaults on at that
-point. (`depends = <name>` is the editor's conditional-visibility field.)
-
-mpv.net options that have no mpv equivalent (e.g. `process-instance`,
-`remember-window-position`, the WPF theme options) are omitted so the menu only
-shows settings that actually do something.
+A master toggle, **`remember-state`** (off by default), turns on
+**encore-remember**, which writes the current volume / mute, fullscreen, border,
+on-top, window scale and audio device into `mpv.conf` on quit. The six
+per-aspect toggles `depend` on it, so they only appear once it's on. The
+loudness presets tune **encore-audio**.
 
 ## Tests
 
-`../../tests/test_logic.lua` exercises the parser and config round-trip in mpv's
-own Lua runtime:
+From the repository root:
 
 ```
 mpv --no-config --idle=once --script=tests/test_logic.lua
