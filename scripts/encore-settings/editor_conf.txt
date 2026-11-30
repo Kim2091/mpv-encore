@@ -1,13 +1,13 @@
 
 name = image-exts
 file = mpv
-directory = General
+directory = Playback/Playlist & Files
 width = 500
-help = Image file extentions to try to match when using --cover-art-auto, --autocreate-playlist or --directory-filter-types. By mpv.net used to create file associations. Default: avif,bmp,gif,j2k,jp2,jpeg,jpg,jxl,png,svg,tga,tif,tiff,webp
+help = Image file extensions to try to match when using --cover-art-auto, --autocreate-playlist or --directory-filter-types. Default: avif,bmp,gif,heic,heif,j2k,jp2,jpeg,jpg,jxl,png,qoi,svg,tga,tif,tiff,webp
 
 name = video-sync
 file = mpv
-directory = General
+directory = Video/Frame Timing
 help = How the player synchronizes audio and video.\n\nFor more information visit:
 url = https://mpv.io/manual/master/#options-video-sync
 default = audio
@@ -15,6 +15,7 @@ option = audio
 option = display-resample
 option = display-resample-vdrop
 option = display-resample-desync
+option = display-tempo
 option = display-vdrop
 option = display-adrop
 option = display-desync
@@ -23,58 +24,79 @@ option = desync
 name = vo
 file = mpv
 directory = Video
-help = Video output drivers to be used.\n\nFor more information visit:
+help = Video output driver. gpu-next (libplacebo) is the modern renderer and is needed for HDR passthrough and several options below; gpu is the older, very compatible renderer. Leave on auto unless you need a specific one.
 url = https://mpv.io/manual/master/#video-output-drivers-vo
-default = info
-option = info      Choose the best mode automatically.
-option = gpu       General purpose, customizable, GPU-accelerated video output driver. It supports extended scaling methods, dithering, color management, custom shaders, HDR, and more.
-option = gpu-next  Experimental video renderer based on libplacebo. This supports almost the same set of features as --vo=gpu.
-option = direct3d  Video output driver that uses the Direct3D interface.
+default = auto
+option = auto      Let mpv choose (recommended).
+option = gpu-next  Renderer based on libplacebo. Generally faster and higher quality; required for HDR passthrough.
+option = gpu       General purpose, customizable, GPU-accelerated renderer.
+option-linux = dmabuf-wayland  Wayland direct presentation of hardware-decoded frames (no shaders or scaling options; lowest power use).
+option-linux = xv              X11 XVideo (legacy).
+option-windows = direct3d      Direct3D 9 (legacy).
 
 name = hwdec
 file = mpv
-directory = Video
-url = https://mpv.io/manual/master/#options-hwdec
-help = Specify the hardware video decoding API that should be used if possible. Whether hardware decoding is actually done depends on the video codec. If hardware decoding is not possible, mpv will fall back on software decoding. Hardware decoding is disabled by default to maintain reliability. However, modern hardware should support hardware video decoding, reducing CPU usage and power consumption.\n\nFor more information visit:
+directory = Video/Decoding
+help = Hardware video decoding API to use if possible. If hardware decoding fails, mpv falls back to software decoding. Disabled by default for reliability; on modern hardware auto-safe reduces CPU usage and power consumption. The -copy variants copy frames back to system RAM, which works with every video output and filter but is slower.\n\nFor more information visit:
 default = no
-option = no            always use software decoding
-option = auto          enable best hw decoder
-option = yes           exactly the same as auto
-option = auto-copy     enable best hw decoder with copy-back
-option = auto-safe     enable any whitelisted hw decoder
-option = dxva2         requires vo=gpu with gpu-context=d3d11, gpu-context=angle or gpu-context=dxinterop
-option = dxva2-copy    copies video back to system RAM
-option = d3d11va       requires vo=gpu with gpu-context=d3d11 or gpu-context=angle
-option = d3d11va-copy  copies video back to system RAM
-option = cuda          requires vo=gpu (Any platform CUDA is available)
-option = cuda-copy     copies video back to system RAM
-option = nvdec         requires vo=gpu (Any platform CUDA is available)
-option = nvdec-copy    copies video back to system RAM
+recommended = auto-safe
+option = no            Always use software decoding.
+option = auto-safe     Enable the best whitelisted hardware decoder (recommended).
+option = auto          Same as auto-safe.
+option = auto-copy     Best hardware decoder that copies frames back to RAM.
+option = auto-unsafe   Try every hardware decoder found, including unreliable ones.
+option = vulkan        Vulkan Video (needs vo=gpu-next and a Vulkan context).
+option = vulkan-copy   Vulkan Video, copied back to RAM.
+option = nvdec         NVIDIA NVDEC.
+option = nvdec-copy    NVIDIA NVDEC, copied back to RAM.
+option-linux = vaapi         VA-API (Intel, AMD).
+option-linux = vaapi-copy    VA-API, copied back to RAM.
+option-linux = vdpau         VDPAU (X11 only).
+option-linux = vdpau-copy    VDPAU, copied back to RAM.
+option-windows = d3d11va       Direct3D 11 (needs gpu-context=d3d11 or angle).
+option-windows = d3d11va-copy  Direct3D 11, copied back to RAM.
+option-windows = d3d12va       Direct3D 12.
+option-windows = d3d12va-copy  Direct3D 12, copied back to RAM.
+option-windows = dxva2         DXVA2 (legacy).
+option-windows = dxva2-copy    DXVA2, copied back to RAM.
+option-darwin = videotoolbox       Apple VideoToolbox.
+option-darwin = videotoolbox-copy  VideoToolbox, copied back to RAM.
 
 name = gpu-api
 file = mpv
-directory = Video/Render Options
-help = Controls which type of graphics APIs will be accepted.
+directory = Video/Renderer
+help = Controls which type of graphics APIs will be accepted. Accepts a priority list, e.g. vulkan,opengl.
 default = auto
+restart = yes
 option = auto    Use any available API. Note that the default GPU API used for this value is subject to change, and must not be relied upon. If a certain GPU API needs to be used, it must be explicitly specified
-option = d3d11   Allow only gpu-context=d3d11
+option-windows = d3d11   Allow only gpu-context=d3d11
 option = opengl  Allow only OpenGL (requires OpenGL 2.1+ or GLES 2.0+)
 option = vulkan  Allow only Vulkan
 
 name = gpu-context
 file = mpv
-directory = Video/Render Options
+directory = Video/Renderer
+help = The windowing/graphics backend used by vo=gpu and vo=gpu-next. Leave on auto unless you are working around a driver problem.
 default = auto
-option = auto       auto-select
-option = d3d11      Win32, with native Direct3D 11 rendering.
-option = angle      Direct3D11 through the OpenGL ES translation layer ANGLE. This supports almost everything the win backend does (if the ANGLE build is new enough).
-option = win        Win32/WGL
-option = dxinterop  (experimental) Win32, using WGL for rendering and Direct3D 9Ex for presentation. Works on Nvidia and AMD. Newer Intel chips with the latest drivers may also work.
-option = winvk      VK_KHR_win32_surface
+restart = yes
+option = auto  Auto-select.
+option-linux = wayland     Wayland / EGL (OpenGL).
+option-linux = waylandvk   Wayland / Vulkan.
+option-linux = x11egl      X11 / EGL (OpenGL).
+option-linux = x11vk       X11 / Vulkan.
+option-linux = x11         X11 / GLX (legacy).
+option-linux = drm         DRM / EGL (no desktop running).
+option-linux = displayvk   Vulkan direct-to-display (no desktop running).
+option-windows = d3d11      Native Direct3D 11.
+option-windows = winvk      Vulkan.
+option-windows = angle      Direct3D 11 through the ANGLE OpenGL ES layer.
+option-windows = win        OpenGL (WGL).
+option-windows = dxinterop  OpenGL rendering with Direct3D 9Ex presentation (experimental).
+option-darwin = macvk       Vulkan (MoltenVK).
 
 name = scale
 file = mpv
-directory = Video/Render Options/Scaling
+directory = Video/Scaling
 help = The GPU renderer filter function to use when upscaling video. There are some more filters, but most are not as useful. For a complete list, pass help as value, e.g.: mpv --scale=help
 url = https://mpv.io/manual/master/#options-scale
 default = lanczos
@@ -85,13 +107,21 @@ option = ewa_lanczos
 option = ewa_lanczossharp
 option = mitchell
 option = oversample
+option = bicubic
+option = catmull_rom
+option = spline64
+option = ewa_lanczos4sharpest
+option = nearest
+option = gaussian
+option = hermite
 
 name = cscale
 file = mpv
-directory = Video/Render Options/Scaling
+directory = Video/Scaling
 help = As scale, but for interpolating chroma information. If the image is not subsampled, this option is ignored entirely.
 url = https://mpv.io/manual/master/#options-cscale
-default = bilinear
+default = auto
+option = auto  Use the same filter as scale.
 option = bilinear
 option = spline36
 option = lanczos
@@ -99,13 +129,20 @@ option = ewa_lanczos
 option = ewa_lanczossharp
 option = mitchell
 option = oversample
+option = bicubic
+option = catmull_rom
+option = spline64
+option = ewa_lanczos4sharpest
+option = nearest
+option = gaussian
+option = hermite
 
 name = dscale
 file = mpv
-directory = Video/Render Options/Scaling
+directory = Video/Scaling
 help = Like scale, but apply these filters on downscaling instead. \nIf no option is selected, it will keep the same with the upscaler.
 url = https://mpv.io/manual/master/#options-dscale
-default = lanczos
+default = hermite
 option = bilinear
 option = spline36
 option = lanczos
@@ -113,28 +150,35 @@ option = ewa_lanczos
 option = ewa_lanczossharp
 option = mitchell
 option = oversample
+option = hermite
+option = bicubic
+option = catmull_rom
+option = spline64
+option = ewa_lanczos4sharpest
+option = nearest
+option = gaussian
 
 name = correct-downscaling
 file = mpv
-directory = Video/Render Options/Scaling
+directory = Video/Scaling
 help = When using convolution based filters, extend the filter size when downscaling. Increases quality, but reduces performance while downscaling.\n\nThis will perform slightly sub-optimally for anamorphic video (but still better than without it) since it will extend the size to match only the milder of the scale factors between the axes.
-default = no
+default = yes
 option = yes
 option = no
 
 name = sigmoid-upscaling
 file = mpv
-directory = Video/Render Options/Scaling
+directory = Video/Scaling
 help = When upscaling, use a sigmoidal color transform to avoid emphasizing ringing artifacts. This also implies linear-scaling.
-default = no
+default = yes
 option = yes
 option = no
 
 name = dither-depth
 file = mpv
-directory = Video/Render Options
+directory = Video/Debanding & Dithering
 help = Set dither target depth to N. Note that the depth of the connected video display device cannot be detected. Often, LCD panels will do dithering on their own, which conflicts with this option and leads to ugly output.
-default = no
+default = auto
 option = no    Disable any dithering done by mpv.
 option = auto  Automatic selection. If output bit depth cannot be detected, 8 bits per component are assumed.
 option = 8     Dither to 8 bit output.
@@ -142,7 +186,7 @@ option = 10    Dither to 10 bit output.
 
 name = deband
 file = mpv
-directory = Video/Render Options
+directory = Video/Debanding & Dithering
 help = Enable the debanding algorithm. This greatly reduces the amount of visible banding, blocking and other quantization artifacts, at the expense of very slightly blurring some of the finest details. In practice, it's virtually always an improvement - the only reason to disable it would be for performance.
 default = no
 option = yes
@@ -150,7 +194,7 @@ option = no
 
 name = hdr-compute-peak
 file = mpv
-directory = Video/Render Options
+directory = Video/HDR & Tone Mapping
 url = https://mpv.io/manual/master/#options-hdr-compute-peak
 default = auto
 option = auto
@@ -159,29 +203,40 @@ option = no
 
 name = allow-delayed-peak-detect
 file = mpv
-directory = Video/Render Options
+directory = Video/HDR & Tone Mapping
 url = https://mpv.io/manual/master/#options-allow-delayed-peak-detect
-default = yes
+default = no
 option = yes
 option = no
 
 name = d3d11va-zero-copy
 file = mpv
-directory = Video/Render Options
+directory = Video/Decoding
 url = https://mpv.io/manual/master/#options-d3d11va-zero-copy
 default = no
+os = windows
 option = yes
 option = no
 
 name = background
 file = mpv
-directory = Video/Render Options
-help = Color used to draw parts of the mpv window not covered by video. See the --sub-color option for how colors are defined.
+directory = Video/Position & Aspect
+help = For video or images with transparency: what to blend the frame against.
+default = tiles
+option = tiles  A checkerboard pattern.
+option = color  The background-color.
+option = none   Do not blend; keep the alpha channel.
+
+name = background-color
+file = mpv
+type = color
+directory = Video/Position & Aspect
+help = Color used for the parts of the window not covered by video (black bars), and for transparent frames when background is color. See sub-color for the format. Default: #000000
 
 name = libplacebo-opts
 file = mpv
-directory = Video/Render Options
-help = Passes extra raw option to the libplacebo rendering backend (used by --vo=gpu-next). May override the effects of any other options set using the normal options system.
+directory = Video/Renderer
+help = Passes extra raw option to the libplacebo rendering backend (used by --vo=gpu-next). May override the effects of any other options set using the normal options system. Prefer the regular options under Video; these raw overrides win over them.
 
 name = preset
 file = libplacebo
@@ -684,24 +739,27 @@ default = no
 option = yes
 option = no
 
-name = screenshot-directory
+name = screenshot-dir
 file = mpv
 width = 500
 type = folder
-directory = Video/Screenshot
-help = Store screenshots in this directory. This path is joined with the filename generated by screenshot-template. If the template filename is already absolute, the directory is ignored.
+directory = Screenshots
+help = Store screenshots in this directory. This path is joined with the filename generated by screenshot-template. If the template filename is already absolute, the directory is ignored. Default: the working directory, or the desktop in pseudo-gui mode.
 
 name = screenshot-format
 file = mpv
-directory = Video/Screenshot
+directory = Screenshots
 help = Set the image file type used for saving screenshots.
 default = jpg
 option = jpg
 option = png
+option = webp
+option = jxl
+option = avif
 
 name = screenshot-tag-colorspace
 file = mpv
-directory = Video/Screenshot
+directory = Screenshots
 help = Tag screenshots with the appropriate colorspace. Note that not all formats are supported.
 default = yes
 option = yes
@@ -709,7 +767,7 @@ option = no
 
 name = screenshot-high-bit-depth
 file = mpv
-directory = Video/Screenshot
+directory = Screenshots
 help = If possible, write screenshots with a bit depth similar to the source video. This is interesting in particular for PNG, as this sometimes triggers writing 16 bit PNGs with huge file sizes. This will also include an unused alpha channel in the resulting files if 16 bit is used.
 default = yes
 option = yes
@@ -717,7 +775,7 @@ option = no
 
 name = screenshot-jpeg-source-chroma
 file = mpv
-directory = Video/Screenshot
+directory = Screenshots
 help = Write JPEG files with the same chroma subsampling as the video. If disabled, the libjpeg default is used.
 default = yes
 option = yes
@@ -725,35 +783,35 @@ option = no
 
 name = screenshot-template
 file = mpv
-directory = Video/Screenshot
+directory = Screenshots
 help = Specify the filename template used to save screenshots. The template specifies the filename without file extension, and can contain format specifiers, which will be substituted when taking a screenshot. By default, the template is mpv-shot%n, which results in filenames like  mpv-shot0012.png for example.\n\nFind the full documentation here:
 url = https://mpv.io/manual/master/#options-screenshot-template
 
 name = screenshot-jpeg-quality
 file = mpv
-directory = Video/Screenshot
+directory = Screenshots
 help = <0-100> Set the JPEG quality level. Higher means better quality. The default is 90.
 
 name = screenshot-png-compression
 file = mpv
-directory = Video/Screenshot
+directory = Screenshots
 help = <0-9> Set the PNG compression level. Higher means better compression. This will affect the file size of the written screenshot file and the time it takes to write a screenshot. Too high compression might occupy enough CPU time to interrupt playback. The default is 7.
 
 name = screenshot-png-filter
 file = mpv
-directory = Video/Screenshot
+directory = Screenshots
 help = <0-5> Set the filter applied prior to PNG compression. 0 is none, 1 is 'sub', 2 is 'up', 3 is 'average', 4 is 'Paeth', and 5 is 'mixed'. This affects the level of compression that can be achieved. For most images, 'mixed' achieves the best compression ratio, hence it is the default.
 
 name = video-exts
 file = mpv
-directory = Video
+directory = Playback/Playlist & Files
 width = 500
-help = Video file extentions to try to match when using --autocreate-playlist or --directory-filter-types. By mpv.net used to create file associations. Default: 3g2,3gp,avi,flv,m2ts,m4v,mj2,mkv,mov,mp4,mpeg,mpg,ogv,rmvb,ts,webm,wmv,y4m
+help = Video file extensions to try to match when using --autocreate-playlist or --directory-filter-types. Default: 3g2,3gp,avi,flv,ivf,m2ts,m4v,mj2,mkv,mov,mp4,mpeg,mpg,mxf,ogv,rmvb,ts,webm,wmv,y4m
 
 name = volume
 file = mpv
 directory = Audio
-help = Set the startup volume. 0 means silence, 100 means no volume reduction or amplification. Negative values can be passed for compatibility, but are treated as 0. Since mpv 0.18.1, this always controls the internal mixer (aka "softvol"). Default: 100
+help = Set the startup volume. 0 means silence, 100 means no volume reduction or amplification. Negative values can be passed for compatibility, but are treated as 0. Default: 100
 
 name = alang
 file = mpv
@@ -772,16 +830,16 @@ option = all    Load all audio files in the current and audio-file-paths directo
 
 name = audio-device
 file = mpv
-directory = Audio
+directory = Audio/Output
 width = 400
 url = https://mpv.io/manual/master/#options-audio-device
-help = <name> Use the given audio device. This consists of the audio output name, e.g. alsa, followed by /, followed by the audio output specific device name. The default value for this option is auto, which tries every audio output in preference order with the default device.\n\nTo list available audio devices in mpv.net, use the context menu:\n\nView > More > Show Audio Devices.\n\nTo change the audio device in mpv.net, also use the context menu:\n\nAudio > Audio Device
+help = <name> Use the given audio device. This consists of the audio output name, e.g. alsa, followed by /, followed by the audio output specific device name. The default value for this option is auto, which tries every audio output in preference order with the default device.\n\nTo pick from a list, use right-click → Audio → Devices.
 
 name = audio-exts
 file = mpv
-directory = Audio
+directory = Playback/Playlist & Files
 width = 500
-help = Audio file extentions to try to match when using --audio-file-auto, --autocreate-playlist or --directory-filter-types. By mpv.net used to create file associations. Default: aac,ac3,aiff,ape,au,dts,eac3,flac,m4a,mka,mp3,oga,ogg,ogm,opus,thd,wav,wav,wma,wv
+help = Audio file extensions to try to match when using --audio-file-auto, --autocreate-playlist or --directory-filter-types. Default: aac,ac3,aiff,ape,au,dff,dsf,dts,eac3,flac,m4a,mka,mp1,mp2,mp3,mpc,oga,ogg,ogm,opus,tak,thd,tta,wav,wma,wv
 
 name = loudness-mode
 file = live
@@ -870,12 +928,12 @@ option = 3    Strong
 
 name = slang
 file = mpv
-directory = Subtitle
+directory = Subtitles/Selection
 help = Specify a priority list of subtitle languages to use. Different container formats employ different language codes. DVDs use ISO 639-1 two letter language codes, Matroska uses ISO 639-2 three letter language codes while OGM uses a free-form identifier. See also sid.
 
 name = sub-auto
 file = mpv
-directory = Subtitle
+directory = Subtitles/Selection
 help = Load additional subtitle files matching the video filename. The parameter specifies how external subtitle files are matched. exact is enabled by default.
 default = exact
 option = no     Don't automatically load external subtitle files.
@@ -885,31 +943,31 @@ option = all    Load all subs in the current and sub-file-paths directories.
 
 name = sub-font
 file = mpv
-directory = Subtitle
+directory = Subtitles/Appearance
 help = Specify font to use for subtitles that do not themselves specify a particular font. The default is  sans-serif.
 
 name = sub-font-size
 file = mpv
-directory = Subtitle
-help = Specify the sub font size. The unit is the size in scaled pixels at a window height of 720. The actual pixel size is scaled with the window height: if the window height is larger or smaller than 720, the actual size of the text increases or decreases as well. Default: 55
+directory = Subtitles/Appearance
+help = Specify the sub font size. The unit is the size in scaled pixels at a window height of 720. The actual pixel size is scaled with the window height: if the window height is larger or smaller than 720, the actual size of the text increases or decreases as well. Default: 38
 
 name = sub-color
 file = mpv
 type = color
-directory = Subtitle
+directory = Subtitles/Appearance
 url = https://mpv.io/manual/master/#options-sub-color
 help = Specify the color used for unstyled text subtitles.\n\nA usage description and examples can be found in the manual at:
 
-name = sub-border-color
+name = sub-outline-color
 file = mpv
 type = color
-directory = Subtitle
-help = See sub-color. Color used for the sub font border. Ignored when sub-back-color is specified (or more exactly: when that option is not set to completely transparent).
+directory = Subtitles/Appearance
+help = See sub-color. Color used for the subtitle font outline. Default: #000000
 
 name = sub-back-color
 file = mpv
 type = color
-directory = Subtitle
+directory = Subtitles/Appearance
 help = See sub-color. Color used for sub text background. You can use sub-shadow-offset to change its size relative to the text.
 
 name = title
@@ -937,14 +995,14 @@ option = no
 name = title-bar
 file = mpv
 directory = Window
-help = Set this to no in order to hide the window title bar.
+help = (Windows and X11 only) Set this to no in order to hide the window title bar.
 default = yes
 option = yes
 option = no
 
 name = screen
 file = mpv
-directory = Window
+directory = Window/Size & Position
 help = <0-32> In multi-monitor configurations (i.e. a single desktop that spans across multiple displays), this option tells mpv which screen to display the video on.
 
 name = taskbar-progress
@@ -952,29 +1010,30 @@ file = mpv
 directory = Window
 help = Show progress in taskbar.
 default = yes
+os = windows
 option = yes
 option = no
 
 name = osd-playing-msg
 file = mpv
 width = 300
-directory = Window
+directory = Interface
 help = Show a message on OSD when playback starts. The string is expanded for properties, e.g. osd-playing-msg='file: ${filename}' will show the message file: followed by a space and the currently played filename. For more information visit:
 url = https://mpv.io/manual/master/#property-expansion
 
 name = osd-font-size
 file = mpv
-directory = Window
-help = Specify the OSD font size. See sub-font-size for details. Default: 55
+directory = Interface
+help = Specify the OSD font size. See sub-font-size for details. Default: 30
 
 name = osd-duration
 file = mpv
-directory = Window
+directory = Interface
 help = Set the duration of the OSD messages in ms. Default: 1000
 
 name = osd-scale-by-window
 file = mpv
-directory = Window
+directory = Interface
 help = Whether to scale the OSD with the window size. If this is disabled, osd-font-size and other OSD options that use scaled pixels are always in actual pixels. The effect is that changing the window size won't change the OSD font size.
 default = yes
 option = yes
@@ -982,27 +1041,27 @@ option = no
 
 name = autofit
 file = mpv
-directory = Window
-help = <int> Initial window height in percent. Default: 60
+directory = Window/Size & Position
+help = <W[xH]> or <N%> Set the initial window size to at most this, keeping the aspect ratio. Pixels, or a percentage of the screen, e.g. 70%x60%.
 
 name = autofit-smaller
 file = mpv
-directory = Window
-help = <int> Minimum window height in percent. Default: 10
+directory = Window/Size & Position
+help = Like autofit, but only enlarges windows smaller than this.
 
 name = autofit-larger
 file = mpv
-directory = Window
-help = <int> Maximum window height in percent. Default: 80
+directory = Window/Size & Position
+help = Like autofit, but only shrinks windows larger than this.
 
 name = geometry
 file = mpv
-directory = Window
-help = <x:y> Initial window location in percent. Default: 50:50 (centered)\n\nRequires Windows 11, on Windows 10 it works slightly incorrect due to invisible borders.\n\nx=0 docks the window to the left side.\nx=100 docks the window to the right side.\n\ny=0 docks the window to the top side.\ny=100 docks the window to the bottom side.
+directory = Window/Size & Position
+help = <[W[xH]][+-x+-y]> or <x:y> Initial window size and/or position, in pixels or percent of the screen, e.g. 50%:50% (centered) or 1280x720+100+50. Positioning is not available on Wayland.
 
 name = keepaspect-window
 file = mpv
-directory = Window
+directory = Window/Size & Position
 help = keepaspect-window will lock the window size to the video aspect. Default: yes
 default = yes
 option = yes
@@ -1013,12 +1072,13 @@ file = mpv
 directory = Window
 help = Snap the player window to screen edges.
 default = no
+os = windows
 option = yes
 option = no
 
 name = window-maximized
 file = mpv
-directory = Window
+directory = Window/Size & Position
 help = Start with a maximized window.
 default = no
 option = yes
@@ -1044,9 +1104,9 @@ name = idle
 file = mpv
 directory = Playback
 help = If set to no and keep-open is also set to no, the player exits after the last file ends.
-default = yes
-option = yes
+default = no
 option = no
+option = yes
 option = once
 
 name = loop-file
@@ -1056,7 +1116,7 @@ help = <N|inf|no> Loop a single file N times. inf means forever, no means normal
 
 name = save-position-on-quit
 file = mpv
-directory = Playback
+directory = Playback/Resume & History
 help = Always save the current playback position on quit. When this file is played again later, the player will seek to the old playback position on start. This does not happen if playback of a file is stopped in any other way than quitting. For example, going to the next file in the playlist will not save the position, and start playback at beginning the next time the file is played.\n\nThis behavior is disabled by default, but is always available when quitting the player with Shift+Q.
 default = no
 option = yes
@@ -1064,15 +1124,16 @@ option = no
 
 name = watch-later-options
 file = mpv
-directory = Playback
+directory = Playback/Resume & History
 help = The options that are saved in "watch later" files if they have been changed since when mpv started. These values will be restored the next time the files are played. This is a string list option. For more information visit:
 url = https://mpv.io/manual/master/#options-watch-later-options
 
 name = hr-seek
 file = mpv
-directory = Playback
+directory = Playback/Seeking & Chapters
 help = Select when to use precise seeks that are not limited to keyframes. Such seeks require decoding video from the previous keyframe up to the target position and so can take some time depending on decoding performance. For some video formats, precise seeks are disabled. This option selects the default choice to use for seeks; it is possible to explicitly override that default in the definition of key bindings and in input commands.
-default = absolute
+default = default
+option = default   Like absolute, but also uses precise seeks for audio-only files.
 option = yes       Use precise seeks whenever possible.
 option = no         Never use precise seeks.
 option = absolute  Use precise seeks if the seek is to an absolute position in the file, such as a chapter seek, but not for relative seeks like the default behavior of arrow keys.
@@ -1093,24 +1154,26 @@ help = <N|inf|force|no> Loops playback N times. A value of 1 plays it one time (
 
 name = autocreate-playlist
 file = mpv
-directory = Playback
-help = When opening a local file, act as if the parent directory is opened and create a playlist automatically.\n\nno: Load a single file (mpv default).\n\nFilter: Create a playlist from the parent directory with files matching --directory-filter-types. (mpv.net default)\n\nsame: Create a playlist from the parent directory with files matching the same category as the currently loaded file. One of the *-exts is selected based on the input file and only files with matching extensions are added to the playlist. If the input file itself is not matched to any extension list, the playlist is not autogenerated.
-default = filter
+directory = Playback/Playlist & Files
+help = When opening a local file, act as if the parent directory is opened and create a playlist automatically.\n\nno: Load a single file (mpv default).\n\nfilter: Create a playlist from the parent directory with files matching --directory-filter-types.\n\nsame: Create a playlist from the parent directory with files matching the same category as the currently loaded file. One of the *-exts is selected based on the input file and only files with matching extensions are added to the playlist. If the input file itself is not matched to any extension list, the playlist is not autogenerated.
+default = no
+recommended = filter
 option = no
 option = filter
-option = same 
+option = same
 
 name = save-watch-history
 file = mpv
-directory = Playback
-help = Record opened files to a history file so they can be reopened from the native recent-files menu (Right-click > Open > Recent Files, or script-binding select/select-watch-history). Default: no
+directory = Playback/Resume & History
+help = Record opened files to a history file so they can be reopened from the native recent-files menu (right-click → Open → Recent Files). Default: no
 default = no
+recommended = yes
 option = no
 option = yes
 
 name = remember-state
 file = encore
-directory = Program Behavior
+directory = Encore
 help = Remember player state across sessions (an Encore helper, not native mpv). Turn this on to have Encore write selected player options to mpv.conf when you quit, so they carry over to the next launch. Enabling it reveals the per-option toggles below (all on by default; switch off any you don't want). Default: no
 default = no
 option = no
@@ -1118,7 +1181,7 @@ option = yes
 
 name = remember-volume
 file = encore
-directory = Program Behavior
+directory = Encore
 depends = remember-state
 help = Remember volume and mute (part of "remember player state"). The current volume and mute are written to mpv.conf on quit. Default: yes
 default = yes
@@ -1127,7 +1190,7 @@ option = no
 
 name = remember-fullscreen
 file = encore
-directory = Program Behavior
+directory = Encore
 depends = remember-state
 help = Remember fullscreen (part of "remember player state"). The current fullscreen state is written to mpv.conf on quit. Default: yes
 default = yes
@@ -1136,7 +1199,7 @@ option = no
 
 name = remember-border
 file = encore
-directory = Program Behavior
+directory = Encore
 depends = remember-state
 help = Remember window border / borderless (part of "remember player state"). The current border state is written to mpv.conf on quit. Default: yes
 default = yes
@@ -1145,7 +1208,7 @@ option = no
 
 name = remember-ontop
 file = encore
-directory = Program Behavior
+directory = Encore
 depends = remember-state
 help = Remember always-on-top (part of "remember player state"). The current on-top state is written to mpv.conf on quit. Default: yes
 default = yes
@@ -1154,7 +1217,7 @@ option = no
 
 name = remember-window-scale
 file = encore
-directory = Program Behavior
+directory = Encore
 depends = remember-state
 help = Remember window size / scale (part of "remember player state"). The current scale is written to mpv.conf as window-scale on quit. Window position can't be remembered (mpv exposes no current-position property). Default: yes
 default = yes
@@ -1163,7 +1226,7 @@ option = no
 
 name = remember-audio-device
 file = encore
-directory = Program Behavior
+directory = Encore
 depends = remember-state
 help = Remember the selected audio device (part of "remember player state"). The current audio-device is written to mpv.conf on quit. Default: yes
 default = yes
@@ -1172,7 +1235,7 @@ option = no
 
 name = reset-on-next-file
 file = mpv
-directory = Program Behavior
+directory = Playback
 help = Normally, mpv will try to keep all options when playing the next file on the playlist, even if they were changed by the user during playback. This can be changed with this option. It accepts a list of options, and mpv will reset the value of these options on playback start to the initial value.
 width = 400
 
@@ -1191,10 +1254,11 @@ file = mpv
 directory = Input
 help = Enable the IPC support and create the listening socket at the given path.
 url = https://mpv.io/manual/master/#options-input-ipc-server
+restart = yes
 
 name = cache
 file = mpv
-directory = Cache
+directory = Network & Cache
 help = Decide whether to use network cache settings.
 url = https://mpv.io/manual/master/#options-cache
 default = auto
@@ -1204,6 +1268,2243 @@ option = auto
 
 name = demuxer-max-bytes
 file = mpv
-directory = Demuxer
+directory = Network & Cache
 help = <bytesize> Controls how much the demuxer is allowed to buffer ahead.\nSuffixes such as KiB and MiB are supported.
 url = https://mpv.io/manual/master/#options-demuxer-max-bytes
+
+name = pause
+file = mpv
+directory = Playback
+help = Start the player in paused state.
+default = no
+option = yes
+option = no
+
+name = speed
+file = mpv
+directory = Playback
+help = <0.01-100> Playback speed at startup. Default: 1
+
+name = start
+file = mpv
+directory = Playback
+help = <time|percent> Seek to this position when a file starts, e.g. 90 (seconds), 1:30, 10% or -30 (from the end). Default: none
+
+name = shuffle
+file = mpv
+directory = Playback
+help = Play the playlist in random order.
+default = no
+option = yes
+option = no
+
+name = prefetch-playlist
+file = mpv
+directory = Playback
+help = Open the next playlist entry in advance so the switch is nearly gapless. Uses more network and memory; experimental.
+default = no
+option = yes
+option = no
+
+name = image-display-duration
+file = mpv
+directory = Playback
+help = <seconds|inf> How long still images are shown before moving to the next playlist entry. inf keeps them until you skip. Default: 5
+
+name = vlang
+file = mpv
+directory = Playback
+help = Priority list of video track languages, e.g. eng,jpn. See alang.
+
+name = profile
+file = mpv
+directory = Playback
+help = Profiles to apply at startup, comma-separated. Built-in ones include fast (maximum performance), high-quality (better scaling and debanding) and low-latency. Your own [profiles] from mpv.conf can be listed too; switch them at runtime from right-click → Tools → Profiles.
+
+name = use-filedir-conf
+file = mpv
+directory = Playback
+help = Also load an mpv.conf found in the same folder as the file being played. Only enable for folders you trust.
+default = no
+option = yes
+option = no
+
+name = resume-playback
+file = mpv
+directory = Playback/Resume & History
+help = Restore the saved playback position (and saved options) when a file with a watch-later entry is opened again.
+default = yes
+option = yes
+option = no
+
+name = resume-playback-check-mtime
+file = mpv
+directory = Playback/Resume & History
+help = Only resume if the file's modification time is unchanged since the position was saved. Prevents resuming in a different file that has the same name.
+default = no
+option = yes
+option = no
+
+name = write-filename-in-watch-later-config
+file = mpv
+directory = Playback/Resume & History
+help = Write the file name into each watch-later file. Required for right-click → Open → Resume Playback (select-watch-later).
+default = no
+option = yes
+option = no
+
+name = ignore-path-in-watch-later-config
+file = mpv
+directory = Playback/Resume & History
+help = Match watch-later entries by file name only, ignoring the folder, so a moved file still resumes.
+default = no
+option = yes
+option = no
+
+name = watch-later-dir
+file = mpv
+type = folder
+width = 500
+directory = Playback/Resume & History
+help = Folder where resume positions are stored. Default: watch_later in mpv's state directory.
+
+name = watch-history-path
+file = mpv
+type = file
+width = 500
+directory = Playback/Resume & History
+help = File the watch history is written to when save-watch-history is on. Default: ~~state/watch_history.jsonl
+
+name = directory-mode
+file = mpv
+directory = Playback/Playlist & Files
+help = How sub-folders are handled when a folder is opened.
+default = auto
+option = auto       recursive when shuffle is on, lazy otherwise.
+option = lazy       Open sub-folders only when playback reaches them.
+option = recursive  Add every file in every sub-folder immediately.
+option = ignore     Ignore sub-folders.
+
+name = directory-filter-types
+file = mpv
+width = 400
+directory = Playback/Playlist & Files
+help = Which kinds of files are added when a folder is opened or with autocreate-playlist=filter. Comma-separated list of video, audio, image, archive, playlist. Default: video,audio,image,archive,playlist
+
+name = playlist-exts
+file = mpv
+width = 400
+directory = Playback/Playlist & Files
+help = File extensions treated as playlists. Default: cue,edl,m3u,m3u8,pls,strm
+
+name = autoload-files
+file = mpv
+directory = Playback/Playlist & Files
+help = Master switch for loading external files next to the video (subtitles, audio, cover art). Turn off to disable sub-auto, audio-file-auto and cover-art-auto together.
+default = yes
+option = yes
+option = no
+
+name = cover-art-auto
+file = mpv
+directory = Playback/Playlist & Files
+help = Load cover art image files found next to an audio file.
+default = exact
+option = no     Don't load cover art files.
+option = exact  Load files named like the media file, or in the cover art whitelist (cover.jpg, folder.jpg, ...).
+option = fuzzy  Load all images whose name contains the media file name.
+option = all    Load all images in the folder.
+
+name = audio-display
+file = mpv
+directory = Playback/Playlist & Files
+help = Whether and how cover art is shown when playing audio files.
+default = embedded-first
+option = embedded-first  Prefer cover art embedded in the file.
+option = external-first  Prefer cover art image files in the folder.
+option = no              Do not show cover art.
+
+name = hr-seek-framedrop
+file = mpv
+directory = Playback/Seeking & Chapters
+help = Drop frames while decoding toward the target of a precise seek. Faster seeks; disable only if precise seeks land on the wrong frame with certain filters.
+default = yes
+option = yes
+option = no
+
+name = chapter-seek-threshold
+file = mpv
+directory = Playback/Seeking & Chapters
+help = <seconds> When seeking to the previous chapter, go to the start of the current chapter instead if more than this many seconds of it have played. A negative value always goes to the previous chapter. Default: 5
+
+name = ordered-chapters
+file = mpv
+directory = Playback/Seeking & Chapters
+help = Support Matroska ordered chapters, which can stitch playback together from several files.
+default = yes
+option = yes
+option = no
+
+name = deinterlace
+file = mpv
+directory = Video
+help = Deinterlace the video.
+default = no
+option = no    Never deinterlace.
+option = yes   Always deinterlace.
+option = auto  Deinterlace only frames flagged as interlaced.
+
+name = framedrop
+file = mpv
+directory = Video
+help = What to do when video cannot keep up with audio.
+default = vo
+option = vo          Drop late frames at the video output (still decodes them).
+option = decoder     Skip decoding of frames.
+option = decoder+vo  Both.
+option = no          Never drop frames.
+
+name = hwdec-codecs
+file = mpv
+width = 400
+directory = Video/Decoding
+help = Codecs for which hardware decoding is allowed, comma-separated; all allows every codec. Default: h264,vc1,hevc,vp8,vp9,av1,prores,prores_raw,ffv1,dpx,apv
+
+name = hwdec-software-fallback
+file = mpv
+directory = Video/Decoding
+help = <N|yes|no> Fall back to software decoding after N frames fail to decode in hardware. yes means 1, no never falls back. Default: 3
+
+name = gpu-hwdec-interop
+file = mpv
+directory = Video/Decoding
+help = <name|auto|all|no> Which hardware-decoding interop the GPU renderer loads. auto loads only what hwdec needs. Rarely needs changing. Default: auto
+
+name = vaapi-device
+file = mpv
+os = linux
+directory = Video/Decoding
+help = DRM render node used for VA-API decoding. Change it on multi-GPU systems to choose the decoding GPU. Default: /dev/dri/renderD128
+
+name = vd-lavc-threads
+file = mpv
+directory = Video/Decoding
+help = <0-N> Number of software decoding threads. 0 auto-detects the CPU core count (capped at 16). Default: 0
+
+name = vd-lavc-dr
+file = mpv
+directory = Video/Decoding
+help = Direct rendering: the software decoder writes straight into GPU memory, which speeds up high-resolution software decoding. auto enables it where it is known to be safe.
+default = auto
+option = auto
+option = yes
+option = no
+
+name = vd-lavc-film-grain
+file = mpv
+directory = Video/Decoding
+help = Where film grain synthesis (AV1, H.274) is applied.
+default = auto
+option = auto  GPU if the video output supports it, otherwise CPU.
+option = gpu   Apply grain in the renderer.
+option = cpu   Apply grain in the decoder.
+
+name = vd-lavc-skiploopfilter
+file = mpv
+directory = Video/Decoding
+help = Skip the in-loop deblocking filter during software decoding. all gives a large speed-up on slow machines at the cost of visible blocking.
+default = default
+option = default  Decoder default (do not skip).
+option = none     Never skip.
+option = nonref   Skip for non-reference frames.
+option = bidir    Skip for B-frames.
+option = nonkey   Skip for all frames except keyframes.
+option = all      Skip for every frame.
+
+name = vd-lavc-fast
+file = mpv
+directory = Video/Decoding
+help = Enable non-standard-compliant speed optimizations in the software decoder. May cause artifacts.
+default = no
+option = yes
+option = no
+
+name = linear-downscaling
+file = mpv
+directory = Video/Scaling
+help = Downscale in linear light. Gives more accurate results, especially for high-contrast edges.
+default = yes
+option = yes
+option = no
+
+name = linear-upscaling
+file = mpv
+directory = Video/Scaling
+help = Upscale in linear light. Usually not recommended because it emphasizes ringing; sigmoid-upscaling is the better choice.
+default = no
+option = yes
+option = no
+
+name = scaler-resizes-only
+file = mpv
+directory = Video/Scaling
+help = Skip the scaler when the video is shown at its native size (bilinear then reproduces the image exactly). Never affects cscale.
+default = yes
+option = yes
+option = no
+
+name = scale-antiring
+file = mpv
+directory = Video/Scaling
+help = <0.0-1.0> Antiringing strength for the upscaler. Reduces halo artifacts around sharp edges from filters such as lanczos; too high can soften detail. Default: 0
+
+name = dscale-antiring
+file = mpv
+directory = Video/Scaling
+help = <0.0-1.0> Antiringing strength for the downscaler. Default: 0
+
+name = cscale-antiring
+file = mpv
+directory = Video/Scaling
+help = <0.0-1.0> Antiringing strength for the chroma scaler. Default: 0
+
+name = sharpen
+file = mpv
+directory = Video/Scaling
+help = <number> Apply an unsharp-mask filter. Positive values sharpen, negative values blur. vo=gpu only. Default: 0
+
+name = interpolation
+file = mpv
+directory = Video/Frame Timing
+help = Smooth motion by blending frames to match the display refresh rate (reduces judder, e.g. 24 fps on a 60 Hz display). Requires video-sync set to one of the display- modes.
+default = no
+option = yes
+option = no
+
+name = tscale
+file = mpv
+directory = Video/Frame Timing
+help = The filter used for interpolation. oversample is sharp and judder-free with almost no blur; the others blend more frames for smoother but softer motion.
+default = oversample
+option = oversample  Only blend at frame boundaries (sharpest).
+option = linear      Linear blend of two frames.
+option = catmull_rom
+option = mitchell
+option = bicubic
+option = gaussian
+option = sphinx
+
+name = interpolation-threshold
+file = mpv
+directory = Video/Frame Timing
+help = <0-1, -1> Skip interpolation when the video and display frame rates differ by less than this fraction (playback speed is adjusted instead). -1 always interpolates. Default: 0.01
+
+name = interpolation-preserve
+file = mpv
+directory = Video/Frame Timing
+help = Keep already-interpolated frames across renderer changes such as window resizes, avoiding a brief stutter. vo=gpu-next only.
+default = yes
+option = yes
+option = no
+
+name = video-sync-max-video-change
+file = mpv
+directory = Video/Frame Timing
+help = <percent> Maximum speed change applied to the video to match the display refresh rate with the display- sync modes. Default: 1
+
+name = video-sync-max-audio-change
+file = mpv
+directory = Video/Frame Timing
+help = <0-1 percent> Maximum additional audio speed change used to keep audio in sync with display-resample. Default: 0.125
+
+name = display-fps-override
+file = mpv
+directory = Video/Frame Timing
+help = <fps> Override the detected display refresh rate. Use only when mpv detects it wrongly. 0 uses the detected value. Default: 0
+
+name = swapchain-depth
+file = mpv
+directory = Video/Frame Timing
+help = <1-8> How many frames may be queued for presentation. Lower values reduce latency; higher values smooth out timing hiccups. Default: 2
+
+name = vulkan-swap-mode
+file = mpv
+directory = Video/Frame Timing
+help = Presentation mode for Vulkan contexts.
+default = auto
+option = auto          Use the preferred mode for the platform.
+option = fifo          VSync; no tearing.
+option = fifo-relaxed  VSync, but late frames tear instead of stuttering.
+option = mailbox       No tearing, lowest latency; newer frames replace queued ones.
+option = immediate     No VSync; may tear.
+
+name = x11-bypass-compositor
+file = mpv
+os = linux
+directory = Video/Frame Timing
+help = Ask the X11 compositor to stop compositing the mpv window, which can fix stutter and tearing in fullscreen. X11 only.
+default = fs-only
+option = fs-only  Only while fullscreen.
+option = yes      Always.
+option = no       Do not request it.
+option = never    Ask the compositor never to unredirect the window.
+
+name = deband-iterations
+file = mpv
+directory = Video/Debanding & Dithering
+help = <0-16> Number of debanding passes. More passes remove more banding but cost performance; values above 4 are practically useless. Default: 1
+
+name = deband-threshold
+file = mpv
+directory = Video/Debanding & Dithering
+help = <0-4096> Debanding cut-off threshold. Higher values remove more banding but also more fine detail. Default: 48
+
+name = deband-range
+file = mpv
+directory = Video/Debanding & Dithering
+help = <1-64> Debanding sample radius. A larger radius finds wider gradients; a smaller one smooths more strongly. Default: 16
+
+name = deband-grain
+file = mpv
+directory = Video/Debanding & Dithering
+help = <0-4096> Noise added after debanding to mask remaining banding. Default: 32
+
+name = dither
+file = mpv
+directory = Video/Debanding & Dithering
+help = Dithering algorithm used when reducing bit depth for the display.
+default = fruit
+option = fruit            High-quality blue-noise pattern.
+option = ordered          Classic ordered (Bayer) dither; fastest.
+option = error-diffusion  Error diffusion; highest quality, needs compute shaders.
+option = no               Disable dithering.
+
+name = error-diffusion
+file = mpv
+directory = Video/Debanding & Dithering
+help = <kernel> Kernel used when dither is error-diffusion, e.g. sierra-lite, floyd-steinberg, burkes, atkinson. Default: sierra-lite
+
+name = temporal-dither
+file = mpv
+directory = Video/Debanding & Dithering
+help = Change the dither pattern every frame so the noise averages out over time. Can cause flicker on some LCD panels.
+default = no
+option = yes
+option = no
+
+name = target-colorspace-hint
+file = mpv
+directory = Video/HDR & Tone Mapping
+help = Tell the display or compositor which colorspace the video is output in. This is what enables HDR passthrough. Requires vo=gpu-next and a supporting context (Wayland, D3D11, winvk).
+default = auto
+option = auto  Signal the colorspace only when the display's capabilities are known.
+option = yes   Always signal it; you may need to set the target-* options to match your display.
+option = no    Never signal it; HDR is tone-mapped to SDR.
+
+name = target-colorspace-hint-mode
+file = mpv
+directory = Video/HDR & Tone Mapping
+help = Which metadata is sent with target-colorspace-hint. vo=gpu-next only.
+default = target
+option = target          The display's capabilities; mpv adapts the video to the display.
+option = source          The source's static metadata; the display does the tone mapping.
+option = source-dynamic  The source's metadata, updated per scene from dynamic HDR data.
+
+name = target-colorspace-hint-strict
+file = mpv
+directory = Video/HDR & Tone Mapping
+help = Render to the colorspace actually negotiated with the display, treating the target-* options only as a hint. Disable to force the target-* options. vo=gpu-next only.
+default = yes
+option = yes
+option = no
+
+name = tone-mapping
+file = mpv
+directory = Video/HDR & Tone Mapping
+help = How HDR video is compressed to fit the brightness range of the display.
+default = auto
+option = auto        Choose the best curve for the content and renderer.
+option = spline      Perceptually linear spline; good overall, especially with dynamic metadata.
+option = bt.2390     ITU-R BT.2390 EETF.
+option = bt.2446a    ITU-R BT.2446 method A; designed for well-mastered HDR sources.
+option = st2094-40   Uses HDR10+ dynamic metadata.
+option = st2094-10   Uses Dolby Vision style dynamic metadata.
+option = hable       Preserves dark and bright detail better than reinhard, at slightly lower overall brightness.
+option = mobius      Smooth roll-off that keeps in-range colors accurate.
+option = reinhard    Simple non-linear curve.
+option = gamma       Fit a logarithmic transfer between the tone curves.
+option = linear      Stretch the whole range linearly.
+option = clip        Hard-clip out-of-range values; accurate in-range, loses highlights.
+
+name = tone-mapping-param
+file = mpv
+directory = Video/HDR & Tone Mapping
+help = <number|default> Tuning parameter for the tone-mapping curve; its meaning depends on the curve (e.g. contrast for reinhard, knee point for mobius). Default: default
+
+name = tone-mapping-max-boost
+file = mpv
+directory = Video/HDR & Tone Mapping
+help = <1.0-10.0> How much tone mapping may over-expose to brighten dark scenes. 1.0 allows no boost. vo=gpu only. Default: 1.0
+
+name = inverse-tone-mapping
+file = mpv
+directory = Video/HDR & Tone Mapping
+help = Expand SDR video to use the full brightness of an HDR display. The result can be very bright.
+default = no
+option = yes
+option = no
+
+name = gamut-mapping-mode
+file = mpv
+directory = Video/HDR & Tone Mapping
+help = How colors outside the display's gamut are handled.
+default = auto
+option = auto        Choose the best mode (perceptual in most cases).
+option = perceptual  Smoothly compress the gamut, preserving the overall look.
+option = relative    Clip out-of-gamut colors; in-gamut colors stay exact.
+option = saturation  Map saturation directly; keeps colors vivid but shifts them.
+option = absolute    Clip without adapting the white point.
+option = desaturate  Desaturate out-of-gamut colors toward white.
+option = darken      Darken the image until it fits the gamut.
+option = clip        Hard-clip each channel.
+option = linear      Linearly reduce chromaticity to fit.
+option = warn        Highlight out-of-gamut pixels (diagnostic).
+
+name = hdr-peak-percentile
+file = mpv
+directory = Video/HDR & Tone Mapping
+help = <0.0-100.0> Which percentile of the measured brightness histogram is treated as the scene peak. 99.995 ignores stray very bright pixels; 0 or 100 uses the true peak. vo=gpu-next only. Default: 0
+
+name = hdr-peak-decay-rate
+file = mpv
+directory = Video/HDR & Tone Mapping
+help = <0.0-1000.0> Smoothing of the measured peak, in frames. Higher values react more slowly, avoiding brightness pumping. Default: 20
+
+name = hdr-scene-threshold-low
+file = mpv
+directory = Video/HDR & Tone Mapping
+help = <0.0-20.0 dB> Brightness change below which a scene is considered unchanged for peak detection. Default: 1.0
+
+name = hdr-scene-threshold-high
+file = mpv
+directory = Video/HDR & Tone Mapping
+help = <0.0-20.0 dB> Brightness change above which a scene change is assumed and peak smoothing is reset. Default: 3.0
+
+name = hdr-contrast-recovery
+file = mpv
+directory = Video/HDR & Tone Mapping
+help = <0.0-2.0> Recover local contrast lost in tone mapping by re-adding detail to highlights. 0 disables it. vo=gpu-next only. Default: 0
+
+name = hdr-contrast-smoothness
+file = mpv
+directory = Video/HDR & Tone Mapping
+help = <1.0-100.0> Low-pass kernel size used by hdr-contrast-recovery. vo=gpu-next only. Default: 3.5
+
+name = hdr-reference-white
+file = mpv
+directory = Video/HDR & Tone Mapping
+help = <auto|10-10000> Brightness in nits at which SDR white is shown inside an HDR output. auto asks the system (currently Windows only) and otherwise assumes 203. vo=gpu-next only. Default: auto
+
+name = target-peak
+file = mpv
+directory = Video/HDR & Tone Mapping
+help = <auto|10-10000> Peak brightness of your display in nits. auto uses the value the display reports, or 203 for SDR. Set it if highlights look clipped or dim. Default: auto
+
+name = target-contrast
+file = mpv
+directory = Video/HDR & Tone Mapping
+help = <auto|10-10000000|inf> Contrast ratio of your display. Sets the black point for tone mapping; inf means perfect blacks (OLED). Default: auto
+
+name = target-prim
+file = mpv
+directory = Video/HDR & Tone Mapping
+help = The color primaries of your display. auto assumes a standard display, or uses the ICC profile when one is set.
+default = auto
+option = auto
+option = bt.709      sRGB / HDTV.
+option = bt.2020     UHD wide gamut.
+option = dci-p3      DCI-P3 (cinema).
+option = display-p3  Display P3 (Apple and many wide-gamut monitors).
+option = adobe       Adobe RGB (1998).
+option = bt.601-525  SD NTSC.
+option = bt.601-625  SD PAL.
+option = apple       Apple RGB.
+option = prophoto    ProPhoto RGB.
+
+name = target-trc
+file = mpv
+directory = Video/HDR & Tone Mapping
+help = The transfer curve (gamma) of your display.
+default = auto
+option = auto
+option = srgb      sRGB piecewise curve.
+option = bt.1886   Rec. 709 video on a reference display (about gamma 2.4).
+option = gamma2.2  Pure power 2.2.
+option = gamma2.4  Pure power 2.4.
+option = linear    Linear light.
+option = pq        HDR10 / Dolby Vision (SMPTE ST 2084).
+option = hlg       Hybrid Log-Gamma HDR.
+
+name = target-gamut
+file = mpv
+directory = Video/HDR & Tone Mapping
+help = <primaries> Limit the output to this gamut inside the container set by target-prim, e.g. dci-p3 on a display that accepts bt.2020 but only covers P3. Takes the same names as target-prim. Default: unset
+
+name = sdr-adjust-gamma
+file = mpv
+directory = Video/HDR & Tone Mapping
+help = Adjust gamma when the tagged transfer curve of SDR video differs from the display's. auto adjusts only when target-trc is set explicitly. vo=gpu-next only.
+default = auto
+option = auto
+option = yes
+option = no
+
+name = treat-srgb-as-power22
+file = mpv
+directory = Video/HDR & Tone Mapping
+help = Treat sRGB as a pure gamma 2.2 curve instead of the piecewise sRGB function, matching how most displays and compositors behave. vo=gpu-next only.
+default = auto
+option = auto    Like both, with platform-specific adjustments.
+option = both    For input and output.
+option = input   Only for sRGB-tagged sources.
+option = output  Only for the sRGB output.
+option = no      Use the standard piecewise curve.
+
+name = tone-mapping-visualize
+file = mpv
+directory = Video/HDR & Tone Mapping
+help = Draw the tone-mapping curve and brightness histogram over the video (diagnostic). vo=gpu-next only.
+default = no
+option = yes
+option = no
+
+name = brightness
+file = mpv
+directory = Video/Color
+help = <-100-100> Adjust the brightness of the video. Default: 0
+
+name = contrast
+file = mpv
+directory = Video/Color
+help = <-100-100> Adjust the contrast of the video. Default: 0
+
+name = saturation
+file = mpv
+directory = Video/Color
+help = <-100-100> Adjust the saturation of the video. Default: 0
+
+name = gamma
+file = mpv
+directory = Video/Color
+help = <-100-100> Adjust the gamma of the video. Negative values darken, positive values brighten the mid-tones. Default: 0
+
+name = hue
+file = mpv
+directory = Video/Color
+help = <-100-100> Adjust the hue of the video. Default: 0
+
+name = video-output-levels
+file = mpv
+directory = Video/Color
+help = RGB range sent to the display. Set this if blacks look grey or crushed because the display expects a different range.
+default = auto
+option = auto     Full range in most cases.
+option = full     Full range (0-255), for PC monitors.
+option = limited  Limited range (16-235), for TVs expecting video levels.
+
+name = icc-profile
+file = mpv
+type = file
+width = 500
+directory = Video/Color
+help = Path to the ICC profile of your display, used for color management.
+
+name = icc-profile-auto
+file = mpv
+directory = Video/Color
+help = Automatically use the ICC profile the operating system has assigned to the display.
+default = no
+option = yes
+option = no
+
+name = icc-intent
+file = mpv
+directory = Video/Color
+help = Rendering intent used with ICC profiles.
+default = 1
+option = 0  Perceptual.
+option = 1  Relative colorimetric.
+option = 2  Saturation.
+option = 3  Absolute colorimetric.
+
+name = icc-force-contrast
+file = mpv
+directory = Video/Color
+help = <no|0-1000000|inf> Override the contrast ratio taken from the ICC profile. Useful when the profile reports an unrealistic black point. Default: no
+
+name = use-embedded-icc-profile
+file = mpv
+directory = Video/Color
+help = Use the ICC profile embedded in an image or video, when present, to interpret its colors.
+default = yes
+option = yes
+option = no
+
+name = lut
+file = mpv
+type = file
+width = 500
+directory = Video/Color
+help = Path to a custom LUT (.cube) applied to the video. vo=gpu-next only.
+
+name = lut-type
+file = mpv
+directory = Video/Color
+help = How the custom LUT is applied.
+default = auto
+option = auto        Guess from the LUT's metadata.
+option = native      Applied to the raw image in its native colorspace.
+option = normalized  Applied to normalized RGB after conversion.
+option = conversion  The LUT fully replaces the color conversion.
+
+name = video-aspect-override
+file = mpv
+directory = Video/Position & Aspect
+help = <ratio|no> Override the video aspect ratio, e.g. 16:9, 4:3, 2.35:1 or 1.7777. no uses the file's own aspect ratio. Default: no
+
+name = video-aspect-method
+file = mpv
+directory = Video/Position & Aspect
+help = Which aspect ratio wins when the container and the video stream disagree.
+default = container
+option = container  Prefer the container's aspect ratio.
+option = bitstream  Prefer the video stream's aspect ratio.
+option = ignore     Ignore both and assume square pixels.
+
+name = keepaspect
+file = mpv
+directory = Video/Position & Aspect
+help = Keep the video's aspect ratio when the window has a different shape. When off, the video is stretched to fill the window.
+default = yes
+option = yes
+option = no
+
+name = video-unscaled
+file = mpv
+directory = Video/Position & Aspect
+help = Show the video at its native pixel size without scaling.
+default = no
+option = no             Scale to fit the window.
+option = yes            Never scale.
+option = downscale-big  Only shrink videos larger than the window; never enlarge.
+
+name = panscan
+file = mpv
+directory = Video/Position & Aspect
+help = <0.0-1.0> Crop the sides of the video to reduce black bars. 1.0 fills the window completely. Default: 0
+
+name = video-zoom
+file = mpv
+directory = Video/Position & Aspect
+help = <-20-20> Zoom the video by a power of two: 1 doubles the size, -1 halves it. Default: 0
+
+name = video-rotate
+file = mpv
+directory = Video/Position & Aspect
+help = <0-359|no> Rotate the video clockwise by this many degrees, added to the rotation stored in the file. no ignores the file's rotation as well. Default: 0
+
+name = video-crop
+file = mpv
+directory = Video/Position & Aspect
+help = <WxH+x+y> Crop the video to this rectangle in source pixels. Empty disables cropping.
+
+name = video-recenter
+file = mpv
+directory = Video/Position & Aspect
+help = Re-center the video when it becomes smaller than the window after panning and zooming out.
+default = no
+option = yes
+option = no
+
+name = border-background
+file = mpv
+directory = Video/Position & Aspect
+help = What is drawn in the black-bar area around the video. vo=gpu-next only.
+default = color
+option = color  The background-color.
+option = blur   A blurred, stretched copy of the video.
+option = tiles  A checkerboard pattern.
+option = none   Nothing.
+
+name = background-blur-radius
+file = mpv
+directory = Video/Position & Aspect
+help = <number> Blur radius used when border-background is blur. Default: 16
+
+name = corner-rounding
+file = mpv
+directory = Video/Position & Aspect
+help = <0.0-1.0> Round the corners of the video. 1.0 rounds as much as possible. vo=gpu-next only. Default: 0
+
+name = vulkan-device
+file = mpv
+width = 400
+directory = Video/Renderer
+help = <name|UUID> The GPU used for Vulkan rendering on multi-GPU systems. Run mpv --vulkan-device=help to list devices. Default: the system's preferred device.
+
+name = fbo-format
+file = mpv
+directory = Video/Renderer
+help = <format|auto> Internal texture format used for rendering, e.g. rgba16f, rgba16hf or rgb10_a2. Lower-precision formats are faster on weak GPUs but can cause banding. Default: auto
+
+name = d3d11-adapter
+file = mpv
+os = windows
+width = 400
+directory = Video/Renderer
+help = <name> The GPU used for Direct3D 11 rendering on multi-GPU systems. Run mpv --d3d11-adapter=help to list adapters. Default: the system default.
+
+name = d3d11-exclusive-fs
+file = mpv
+os = windows
+directory = Video/Renderer
+help = Use exclusive fullscreen for Direct3D 11. Can reduce latency and improve frame pacing; the context menu is then drawn by mpv instead of Windows.
+default = no
+option = yes
+option = no
+
+name = d3d11-flip
+file = mpv
+os = windows
+directory = Video/Renderer
+help = Use flip-model presentation, which avoids copying the backbuffer. Disable only for problems with old drivers.
+default = yes
+option = yes
+option = no
+
+name = d3d11-sync-interval
+file = mpv
+os = windows
+directory = Video/Renderer
+help = <0-4> Present each frame for this many VBlank intervals. 1 enables VSync, 0 disables it. Default: 1
+
+name = d3d11-output-csp
+file = mpv
+os = windows
+directory = Video/Renderer
+help = Output color space of the Direct3D 11 swap chain.
+default = auto
+option = auto     The color space of the desktop the window is on.
+option = srgb
+option = linear
+option = pq       HDR10.
+option = bt.2020
+
+name = macos-force-dedicated-gpu
+file = mpv
+os = darwin
+directory = Video/Renderer
+help = Force the dedicated GPU on Macs with switchable graphics (OpenGL only).
+default = no
+option = yes
+option = no
+
+name = screenshot-webp-lossless
+file = mpv
+directory = Screenshots
+help = Write lossless WebP screenshots. screenshot-webp-quality is then ignored.
+default = no
+option = yes
+option = no
+
+name = screenshot-webp-quality
+file = mpv
+directory = Screenshots
+help = <0-100> WebP quality. Default: 75
+
+name = screenshot-webp-compression
+file = mpv
+directory = Screenshots
+help = <0-6> WebP compression effort. Higher is smaller but slower. Default: 4
+
+name = screenshot-jxl-distance
+file = mpv
+directory = Screenshots
+help = <0.0-15.0> JPEG XL quality as Butteraugli distance. 0 is lossless, 1 is visually lossless, higher is smaller. Default: 1.0
+
+name = screenshot-jxl-effort
+file = mpv
+directory = Screenshots
+help = <1-9> JPEG XL encoding effort. Higher is smaller but slower. Default: 4
+
+name = screenshot-sw
+file = mpv
+directory = Screenshots
+help = Take screenshots with the software renderer instead of reading back from the GPU. Slower; use only if hardware-decoded screenshots come out wrong.
+default = no
+option = yes
+option = no
+
+name = volume-max
+file = mpv
+directory = Audio
+help = <100-1000> Maximum volume in percent. Values above 100 amplify and can clip. Default: 130
+
+name = volume-gain
+file = mpv
+directory = Audio
+help = <-150-150 dB> A fixed gain applied on top of volume. Default: 0
+
+name = mute
+file = mpv
+directory = Audio
+help = Start with audio muted.
+default = no
+option = yes
+option = no
+
+name = audio-delay
+file = mpv
+directory = Audio
+help = <seconds> Audio delay. Positive values delay the audio, negative values delay the video. Useful for Bluetooth speakers. Default: 0
+
+name = audio-pitch-correction
+file = mpv
+directory = Audio
+help = Keep the pitch constant when playing faster or slower than normal speed (inserts the scaletempo2 filter automatically).
+default = yes
+option = yes
+option = no
+
+name = gapless-audio
+file = mpv
+directory = Audio
+help = Play consecutive audio files without a gap.
+default = weak
+option = weak  Gapless only when the audio format stays the same.
+option = yes   Always; the output keeps the format of the first file.
+option = no    Reopen the audio output for every file.
+
+name = audio-file-paths
+file = mpv
+width = 400
+directory = Audio
+help = Extra folders searched for external audio files, relative to the video's folder or absolute. Separate with : (or ; on Windows).
+
+name = ao
+file = mpv
+directory = Audio/Output
+help = Audio output driver. Leave on auto unless you need a specific one.
+default = auto
+option = auto  Let mpv choose (recommended).
+option-linux = pipewire  PipeWire.
+option-linux = pulse     PulseAudio.
+option-linux = alsa      ALSA.
+option-linux = jack      JACK.
+option-windows = wasapi  Windows Audio Session API.
+option-darwin = coreaudio            Core Audio.
+option-darwin = avfoundation         AVFoundation (spatial audio).
+option = null  No audio output.
+
+name = audio-channels
+file = mpv
+directory = Audio/Output
+help = <auto-safe|auto|layouts> Output channel layout. auto-safe uses the system's preferred layout; auto allows any layout the device reports (can pick wrong ones over HDMI); or give a list such as 7.1,5.1,stereo to choose the first one that works. Default: auto-safe
+
+name = audio-spdif
+file = mpv
+directory = Audio/Output
+help = <codecs> Pass these codecs through undecoded to an AV receiver over S/PDIF or HDMI, comma-separated: ac3, dts, dts-hd, eac3, truehd. Empty disables passthrough.
+
+name = audio-exclusive
+file = mpv
+directory = Audio/Output
+help = Take exclusive control of the audio device, bypassing the system mixer (bit-perfect output). Other applications cannot play sound meanwhile.
+default = no
+option = yes
+option = no
+
+name = audio-samplerate
+file = mpv
+directory = Audio/Output
+help = <Hz> Force this output sample rate, e.g. 48000. 0 keeps the source rate. Default: 0
+
+name = audio-format
+file = mpv
+directory = Audio/Output
+help = <format> Force this output sample format, e.g. s16, s32 or float. Default: no (use the decoder's format)
+
+name = audio-buffer
+file = mpv
+directory = Audio/Output
+help = <0-10 seconds> Size of the audio output buffer. Smaller values make volume and filter changes take effect faster but risk dropouts. Default: 0.2
+
+name = audio-normalize-downmix
+file = mpv
+directory = Audio/Output
+help = Normalize the volume when surround audio is mixed down to fewer channels. Prevents clipping, but makes downmixed audio quieter.
+default = no
+option = yes
+option = no
+
+name = ad-lavc-downmix
+file = mpv
+directory = Audio/Output
+help = Ask the decoder to downmix to the output channel count itself (AC-3, DTS and others). Can sound different from mpv's own downmix.
+default = no
+option = yes
+option = no
+
+name = ad-lavc-ac3drc
+file = mpv
+directory = Audio/Output
+help = <0.0-6.0> Dynamic range compression level for AC-3 audio. 1 applies the compression stored in the stream, 0 disables it. Default: 0
+
+name = audio-fallback-to-null
+file = mpv
+directory = Audio/Output
+help = Keep playing without sound if no audio device can be opened, instead of disabling audio.
+default = no
+option = yes
+option = no
+
+name = audio-set-media-role
+file = mpv
+directory = Audio/Output
+help = Tell the audio server whether mpv is playing a movie or music, so per-role volumes and routing apply. Off by default because per-role volumes often confuse.
+default = no
+option = yes
+option = no
+
+name = pipewire-buffer
+file = mpv
+os = linux
+directory = Audio/Output
+help = <native|1-2000 ms> PipeWire buffer size. native uses the server's default. Default: native
+
+name = replaygain
+file = mpv
+directory = Audio/ReplayGain
+help = Adjust volume according to the ReplayGain tags in the file, so tracks play at a consistent loudness.
+default = no
+option = no     Do not apply ReplayGain.
+option = track  Use per-track gain.
+option = album  Use per-album gain, falling back to track gain.
+
+name = replaygain-preamp
+file = mpv
+directory = Audio/ReplayGain
+help = <-150-150 dB> Extra gain applied on top of ReplayGain. Default: 0
+
+name = replaygain-clip
+file = mpv
+directory = Audio/ReplayGain
+help = Allow clipping. When off, the gain is lowered automatically to prevent it.
+default = no
+option = yes
+option = no
+
+name = replaygain-fallback
+file = mpv
+directory = Audio/ReplayGain
+help = <-200-60 dB> Gain applied to files that have no ReplayGain tags. Default: 0
+
+name = subs-with-matching-audio
+file = mpv
+directory = Subtitles/Selection
+help = Whether subtitles are auto-selected when the audio is already in a language you prefer.
+default = yes
+option = yes     Select subtitles as usual.
+option = forced  Only select forced subtitles.
+option = no      Do not select subtitles.
+
+name = subs-match-os-language
+file = mpv
+directory = Subtitles/Selection
+help = When the audio is in a different language, auto-select a subtitle track in your operating system's language. Ignored when slang is set.
+default = yes
+option = yes
+option = no
+
+name = subs-fallback
+file = mpv
+directory = Subtitles/Selection
+help = What to select when no subtitle track matches slang.
+default = default
+option = default  Only a track flagged as default.
+option = yes      Any track.
+option = no       Nothing.
+
+name = subs-fallback-forced
+file = mpv
+directory = Subtitles/Selection
+help = Whether forced subtitle tracks may be selected.
+default = yes
+option = yes     When the track matches the audio language.
+option = always  Whenever a forced track exists.
+option = no      Never.
+
+name = sub-forced-events-only
+file = mpv
+directory = Subtitles/Selection
+help = Show only the forced lines of a subtitle track (e.g. translations of foreign-language dialogue).
+default = no
+option = yes
+option = no
+
+name = sub-visibility
+file = mpv
+directory = Subtitles/Selection
+help = Show subtitles. When off, a track can still be selected but is not displayed.
+default = yes
+option = yes
+option = no
+
+name = sub-file-paths
+file = mpv
+width = 400
+directory = Subtitles/Selection
+help = Extra folders searched for external subtitles, relative to the video's folder or absolute, e.g. subs. Separate with : (or ; on Windows).
+
+name = sub-codepage
+file = mpv
+directory = Subtitles/Selection
+help = <codepage> Character encoding assumed for text subtitles that are not UTF-8, e.g. cp1252 or shift_jis. Prefix with + to force it even when the file looks like UTF-8. Default: auto
+
+name = sub-create-cc-track
+file = mpv
+directory = Subtitles/Selection
+help = Always create a closed-captions track for video streams, so embedded captions can be selected even before any have been seen.
+default = no
+option = yes
+option = no
+
+name = demuxer-mkv-subtitle-preroll
+file = mpv
+directory = Subtitles/Selection
+help = After seeking in Matroska files, also show subtitles that started before the seek target. Without it, a long-running line or sign is missing until the next one appears.
+default = index
+option = index  Use the file's index to find them; fast.
+option = yes    Also read ahead of the target; slower seeks.
+option = no     Disabled.
+
+name = sub-outline-size
+file = mpv
+directory = Subtitles/Appearance
+help = <number> Size of the subtitle font outline in scaled pixels. 0 disables it. Default: 1.65
+
+name = sub-shadow-offset
+file = mpv
+directory = Subtitles/Appearance
+help = <number> Distance of the subtitle shadow from the text. 0 disables it. With a box border style this sets the box padding. Default: 0
+
+name = sub-border-style
+file = mpv
+directory = Subtitles/Appearance
+help = How the outline and background of subtitles are drawn.
+default = outline-and-shadow
+option = outline-and-shadow  An outline and a drop shadow.
+option = opaque-box          A separate box behind each line.
+option = background-box      One box behind all lines.
+
+name = sub-bold
+file = mpv
+directory = Subtitles/Appearance
+help = Use a bold font for subtitles.
+default = no
+option = yes
+option = no
+
+name = sub-italic
+file = mpv
+directory = Subtitles/Appearance
+help = Use an italic font for subtitles.
+default = no
+option = yes
+option = no
+
+name = sub-blur
+file = mpv
+directory = Subtitles/Appearance
+help = <0-20> Gaussian blur applied to subtitle edges. Default: 0
+
+name = sub-spacing
+file = mpv
+directory = Subtitles/Appearance
+help = <-10-10> Extra horizontal spacing between letters. Default: 0
+
+name = sub-line-spacing
+file = mpv
+directory = Subtitles/Appearance
+help = <number> Extra vertical spacing between subtitle lines. Default: 0
+
+name = sub-scale
+file = mpv
+directory = Subtitles/Appearance
+help = <0-100> Size multiplier for text subtitles, applied on top of sub-font-size. Default: 1
+
+name = sub-scale-by-window
+file = mpv
+directory = Subtitles/Appearance
+help = Scale subtitles with the window size. When off, the font size stays the same number of pixels whatever the window size.
+default = yes
+option = yes
+option = no
+
+name = sub-scale-with-window
+file = mpv
+directory = Subtitles/Appearance
+help = Scale subtitles with the window rather than with the video, so they stay the same size when the window has black bars.
+default = yes
+option = yes
+option = no
+
+name = sub-scale-signs
+file = mpv
+directory = Subtitles/Appearance
+help = Also apply sub-scale to typesetting (signs) in ASS subtitles, not only to dialogue.
+default = no
+option = yes
+option = no
+
+name = sub-hinting
+file = mpv
+directory = Subtitles/Appearance
+help = Font hinting for subtitles.
+default = none
+option = none    No hinting.
+option = light   FreeType autohinter, light mode.
+option = normal  FreeType autohinter, normal mode.
+option = native  The font's own hinter.
+
+name = sub-fonts-dir
+file = mpv
+type = folder
+width = 500
+directory = Subtitles/Appearance
+help = Folder with extra fonts made available to subtitles. Default: ~~/fonts
+
+name = embeddedfonts
+file = mpv
+directory = Subtitles/Appearance
+help = Use fonts embedded in Matroska files and ASS scripts.
+default = yes
+option = yes
+option = no
+
+name = sub-gray
+file = mpv
+directory = Subtitles/Appearance
+help = Convert image subtitles (DVD, Blu-ray) to greyscale. Makes yellow DVD subtitles white.
+default = no
+option = yes
+option = no
+
+name = sub-gauss
+file = mpv
+directory = Subtitles/Appearance
+help = <0.0-3.0> Blur image subtitles (DVD, Blu-ray) to soften jagged edges. Default: 0
+
+name = blend-subtitles
+file = mpv
+directory = Subtitles/Appearance
+help = Draw subtitles into the video before scaling and color management, so they get the same processing (interpolation, tone mapping) as the picture.
+default = no
+option = no     Draw subtitles at window resolution on top of the result.
+option = yes    Blend at window resolution, before color management.
+option = video  Blend at video resolution; subtitles are scaled with the video.
+
+name = stretch-image-subs-to-screen
+file = mpv
+directory = Subtitles/Appearance
+help = Stretch image subtitles (DVD, Blu-ray) over the whole window, including the black bars, instead of only the video area.
+default = no
+option = yes
+option = no
+
+name = sub-pos
+file = mpv
+directory = Subtitles/Position & Timing
+help = <0-150> Vertical position of subtitles in percent of the window height. 100 is the bottom, 0 the top. Default: 100
+
+name = sub-align-x
+file = mpv
+directory = Subtitles/Position & Timing
+help = Horizontal alignment of text subtitles.
+default = center
+option = left
+option = center
+option = right
+
+name = sub-align-y
+file = mpv
+directory = Subtitles/Position & Timing
+help = Vertical alignment of text subtitles.
+default = bottom
+option = top
+option = center
+option = bottom
+
+name = sub-justify
+file = mpv
+directory = Subtitles/Position & Timing
+help = How multi-line subtitles are justified within their block.
+default = auto
+option = auto    Follow sub-align-x.
+option = left
+option = center
+option = right
+
+name = sub-margin-x
+file = mpv
+directory = Subtitles/Position & Timing
+help = <pixels> Left and right margin for text subtitles, in scaled pixels. Default: 19
+
+name = sub-margin-y
+file = mpv
+directory = Subtitles/Position & Timing
+help = <pixels> Top and bottom margin for text subtitles, in scaled pixels. Default: 34
+
+name = sub-use-margins
+file = mpv
+directory = Subtitles/Position & Timing
+help = Allow plain-text subtitles to be placed in the black bars above and below the video.
+default = yes
+option = yes
+option = no
+
+name = sub-delay
+file = mpv
+directory = Subtitles/Position & Timing
+help = <seconds> Delay subtitles by this many seconds; negative values show them earlier. Default: 0
+
+name = sub-fix-timing
+file = mpv
+directory = Subtitles/Position & Timing
+help = Remove tiny gaps and overlaps between consecutive subtitle lines, which avoids flicker with badly timed subtitles.
+default = no
+option = yes
+option = no
+
+name = sub-filter-sdh
+file = mpv
+directory = Subtitles/Position & Timing
+help = Remove hearing-impaired annotations such as [door slams] or (LAUGHS) and speaker labels from text subtitles.
+default = no
+option = yes
+option = no
+
+name = sub-filter-sdh-harder
+file = mpv
+directory = Subtitles/Position & Timing
+help = Make sub-filter-sdh more aggressive: also remove lower-case text in parentheses and speaker labels in mixed case.
+default = no
+option = yes
+option = no
+
+name = sub-ass-override
+file = mpv
+directory = Subtitles/ASS
+help = How far your own subtitle style settings override the styling inside ASS subtitles.
+default = scale
+option = no     Render ASS subtitles exactly as authored.
+option = yes    Apply the positional overrides that do not break typesetting.
+option = scale  Like yes, and also apply sub-scale.
+option = force  Replace the default style with your sub-* settings; breaks complex typesetting.
+option = strip  Remove all ASS tags and styles and show plain text with your settings.
+
+name = sub-ass-force-margins
+file = mpv
+directory = Subtitles/ASS
+help = Allow ASS dialogue to be placed in the black bars. Only takes effect together with sub-use-margins.
+default = no
+option = yes
+option = no
+
+name = sub-ass-justify
+file = mpv
+directory = Subtitles/ASS
+help = Apply sub-justify to ASS subtitles too, when sub-ass-override is not no.
+default = no
+option = yes
+option = no
+
+name = sub-ass-style-overrides
+file = mpv
+width = 500
+directory = Subtitles/ASS
+help = Override fields of ASS styles, comma-separated, e.g. FontName=Arial,Default.Bold=1,Kerning=yes. A plain Field=value applies to every style.
+
+name = secondary-sid
+file = mpv
+directory = Subtitles/Secondary
+help = <no|auto|N> A second subtitle track shown at the same time, at the top of the screen. auto picks the first track matching the second entry in slang. Default: no
+
+name = secondary-sub-visibility
+file = mpv
+directory = Subtitles/Secondary
+help = Show the secondary subtitle track.
+default = yes
+option = yes
+option = no
+
+name = secondary-sub-pos
+file = mpv
+directory = Subtitles/Secondary
+help = <0-150> Vertical position of secondary subtitles in percent of the window height. 0 is the top. Default: 0
+
+name = secondary-sub-ass-override
+file = mpv
+directory = Subtitles/Secondary
+help = Like sub-ass-override, for the secondary subtitle track. strip keeps the two tracks from overlapping.
+default = strip
+option = strip
+option = no
+option = yes
+option = scale
+option = force
+
+name = ontop
+file = mpv
+directory = Window
+help = Keep the player window above other windows.
+default = no
+option = yes
+option = no
+
+name = on-all-workspaces
+file = mpv
+directory = Window
+help = Show the player window on all virtual desktops (X11 and macOS).
+default = no
+option = yes
+option = no
+
+name = force-window
+file = mpv
+directory = Window
+help = Create a window even when there is no video, e.g. for audio files.
+default = no
+option = no         Only open a window for video.
+option = yes        Open a window once playback starts.
+option = immediate  Open the window at startup, before the file is loaded.
+
+name = window-dragging
+file = mpv
+directory = Window
+help = Move the window by dragging anywhere on the video with the left mouse button.
+default = yes
+option = yes
+option = no
+
+name = focus-on
+file = mpv
+directory = Window
+help = When the player window takes focus (Windows and Wayland).
+default = open
+option = open   When the window is first opened.
+option = all    Whenever a new file starts as well.
+option = never  Never.
+
+name = stop-screensaver
+file = mpv
+directory = Window
+help = Prevent the screensaver and display power saving during playback.
+default = yes
+option = yes     While video is playing.
+option = always  Also for audio-only playback.
+option = no      Never.
+
+name = cursor-autohide
+file = mpv
+directory = Window
+help = <ms|no|always> Hide the mouse cursor after this many milliseconds without movement. no never hides it, always keeps it hidden. Default: 1000
+
+name = cursor-autohide-fs-only
+file = mpv
+directory = Window
+help = Only hide the mouse cursor automatically in fullscreen.
+default = no
+option = yes
+option = no
+
+name = show-in-taskbar
+file = mpv
+directory = Window
+help = Show the player window in the taskbar (Windows and X11).
+default = yes
+option = yes
+option = no
+
+name = drag-and-drop
+file = mpv
+directory = Window
+help = What happens when files are dropped onto the window.
+default = auto
+option = auto         Replace the playlist; hold Shift to append.
+option = replace      Always replace the playlist.
+option = append       Always append to the playlist.
+option = insert-next  Insert after the current file.
+option = no           Ignore dropped files.
+
+name = media-controls
+file = mpv
+os = windows
+directory = Window
+help = Integrate with the Windows media overlay and media keys (System Media Transport Controls).
+default = yes
+option = yes
+option = no
+
+name = window-corners
+file = mpv
+os = windows
+directory = Window
+help = Corner style of the window on Windows 11.
+default = default
+option = default     Let Windows decide.
+option = donotround  Square corners.
+option = round       Rounded corners.
+option = roundsmall  Slightly rounded corners.
+
+name = backdrop-type
+file = mpv
+os = windows
+directory = Window
+help = Window backdrop material on Windows 11, visible behind transparent video and in the title bar.
+default = auto
+option = auto
+option = none
+option = mica      The Windows 11 default material.
+option = acrylic   Frosted glass.
+option = mica-alt  Mica with a stronger tint.
+
+name = window-affinity
+file = mpv
+os = windows
+directory = Window
+help = Whether the window can be captured by screenshots and screen recording.
+default = default
+option = default               Capturable.
+option = excludefromcmcapture  Hidden from captures.
+option = monitor               Shown as a black rectangle in captures.
+
+name = macos-app-activation-policy
+file = mpv
+os = darwin
+directory = Window
+help = How mpv appears in the Dock.
+default = regular
+option = regular     Normal app with a Dock icon.
+option = accessory   No Dock icon.
+option = prohibited  No Dock icon and cannot be activated.
+
+name = window-scale
+file = mpv
+directory = Window/Size & Position
+help = <0.001-100> Initial window size as a multiple of the video size. 0.5 is half size, 2 is double. Default: 1
+
+name = auto-window-resize
+file = mpv
+directory = Window/Size & Position
+help = Resize the window to fit each new video. When off, the window keeps its size when the next file has a different resolution.
+default = yes
+option = yes
+option = no
+
+name = hidpi-window-scale
+file = mpv
+directory = Window/Size & Position
+help = Scale the initial window size by the display's HiDPI factor, so a 1080p video does not open tiny on a 4K display.
+default = no
+option = yes
+option = no
+
+name = force-window-position
+file = mpv
+directory = Window/Size & Position
+help = Re-apply the configured window position for every new file, not only when the window is created.
+default = no
+option = yes
+option = no
+
+name = window-minimized
+file = mpv
+directory = Window/Size & Position
+help = Start with a minimized window.
+default = no
+option = yes
+option = no
+
+name = fs-screen
+file = mpv
+directory = Window/Size & Position
+help = <current|all|0-32> Which screen fullscreen uses. current keeps the screen the window is on; all spans every screen. Default: current
+
+name = screen-name
+file = mpv
+directory = Window/Size & Position
+help = <name> Open the window on the screen with this name, e.g. DP-1. Overrides screen. Run mpv --screen-name=help to list names.
+
+name = fs-screen-name
+file = mpv
+directory = Window/Size & Position
+help = <name> Use the screen with this name for fullscreen. Overrides fs-screen.
+
+name = wayland-session
+file = mpv
+os = linux
+directory = Window/Size & Position
+help = <name> A session name used to restore the window's position and size on Wayland compositors that support session management, e.g. mpv. Empty disables it. (mpv 0.42+)
+
+name = wayland-content-type
+file = mpv
+os = linux
+directory = Window/Size & Position
+help = The content type reported to the Wayland compositor, which it may use to tune presentation.
+default = auto
+option = auto   photo for images, video otherwise.
+option = video
+option = photo
+option = game
+option = none
+
+name = osd-level
+file = mpv
+directory = Interface
+help = How much the OSD shows by default.
+default = 1
+option = 0  Nothing; subtitles only.
+option = 1  Messages and bars on user actions.
+option = 2  Also the current time, permanently.
+option = 3  Also the total duration and percentage.
+
+name = osd-font
+file = mpv
+directory = Interface
+help = Font used for the OSD. Default: sans-serif
+
+name = osd-color
+file = mpv
+type = color
+directory = Interface
+help = Color of OSD text. See sub-color for the format. Default: #FFFFFF
+
+name = osd-outline-color
+file = mpv
+type = color
+directory = Interface
+help = Color of the OSD text outline. Default: #000000
+
+name = osd-back-color
+file = mpv
+type = color
+directory = Interface
+help = Color of the OSD text background or shadow. Default: #AF000000
+
+name = osd-outline-size
+file = mpv
+directory = Interface
+help = <number> Size of the OSD text outline in scaled pixels. Default: 1.65
+
+name = osd-shadow-offset
+file = mpv
+directory = Interface
+help = <number> Distance of the OSD text shadow. 0 disables it. Default: 0
+
+name = osd-border-style
+file = mpv
+directory = Interface
+help = How the outline and background of OSD text are drawn.
+default = outline-and-shadow
+option = outline-and-shadow
+option = opaque-box
+option = background-box
+
+name = osd-bold
+file = mpv
+directory = Interface
+help = Use a bold font for the OSD.
+default = no
+option = yes
+option = no
+
+name = osd-scale
+file = mpv
+directory = Interface
+help = <0-100> Size multiplier for the OSD font. Default: 1
+
+name = osd-align-x
+file = mpv
+directory = Interface
+help = Horizontal position of OSD messages.
+default = left
+option = left
+option = center
+option = right
+
+name = osd-align-y
+file = mpv
+directory = Interface
+help = Vertical position of OSD messages.
+default = top
+option = top
+option = center
+option = bottom
+
+name = osd-margin-x
+file = mpv
+directory = Interface
+help = <pixels> Left and right margin of OSD messages, in scaled pixels. Default: 16
+
+name = osd-margin-y
+file = mpv
+directory = Interface
+help = <pixels> Top and bottom margin of OSD messages, in scaled pixels. Default: 16
+
+name = osd-on-seek
+file = mpv
+directory = Interface
+help = What is shown on the OSD when seeking.
+default = bar
+option = bar      The seek bar.
+option = msg      The time as text.
+option = msg-bar  Both.
+option = no       Nothing.
+
+name = osd-fractions
+file = mpv
+directory = Interface
+help = Show milliseconds in OSD times.
+default = no
+option = yes
+option = no
+
+name = osd-playing-msg-duration
+file = mpv
+directory = Interface
+help = <ms> How long osd-playing-msg is shown. 0 uses osd-duration. Default: 0
+
+name = osd-status-msg
+file = mpv
+width = 400
+directory = Interface
+help = Custom text for the status line shown at osd-level 3. Properties are expanded, e.g. ${time-pos} / ${duration}.
+
+name = osd-playlist-entry
+file = mpv
+directory = Interface
+help = What playlist entries show in the OSD playlist and the playlist menu.
+default = title
+option = title     The media title.
+option = filename  The file name.
+option = both
+
+name = video-osd
+file = mpv
+directory = Interface
+help = Draw the OSD on the video window. When off, nothing is drawn: no messages, no bars and no Encore panels.
+default = yes
+option = yes
+option = no
+
+name = osd-bar
+file = mpv
+directory = Interface/OSD Bar
+help = Show a bar on the OSD for seeking and volume changes.
+default = yes
+option = yes
+option = no
+
+name = osd-bar-align-x
+file = mpv
+directory = Interface/OSD Bar
+help = <-1-1> Horizontal position of the OSD bar. -1 is far left, 0 centered, 1 far right. Default: 0
+
+name = osd-bar-align-y
+file = mpv
+directory = Interface/OSD Bar
+help = <-1-1> Vertical position of the OSD bar. -1 is the top, 0 centered, 1 the bottom. Default: 0.5
+
+name = osd-bar-w
+file = mpv
+directory = Interface/OSD Bar
+help = <1-100> Width of the OSD bar in percent of the window width. Default: 75
+
+name = osd-bar-h
+file = mpv
+directory = Interface/OSD Bar
+help = <0.1-50> Height of the OSD bar in percent of the window height. Default: 3.125
+
+name = osd-bar-marker-style
+file = mpv
+directory = Interface/OSD Bar
+help = How chapter positions are marked on the OSD bar.
+default = triangle
+option = triangle
+option = line
+option = none
+
+name = osc
+file = mpv
+directory = Interface/On-Screen Controller
+help = Show mpv's on-screen controller (the control bar that appears when you move the mouse). Takes effect after a restart.
+default = yes
+option = yes
+option = no
+
+name = layout
+file = script-opts/osc
+directory = Interface/On-Screen Controller
+help = The layout of the on-screen controller.
+default = bottombar
+option = bottombar      A bar along the bottom edge.
+option = topbar         A bar along the top edge.
+option = box            A floating box.
+option = slimbox        A smaller floating box.
+option = slimbottombar  A thinner bottom bar.
+option = slimtopbar     A thinner top bar.
+
+name = seekbarstyle
+file = script-opts/osc
+directory = Interface/On-Screen Controller
+help = Style of the playback position marker on the seek bar.
+default = bar
+option = bar      A filling bar.
+option = diamond  A diamond marker.
+option = knob     A round knob.
+
+name = seekrangestyle
+file = script-opts/osc
+directory = Interface/On-Screen Controller
+help = How the buffered (cached) range is shown on the seek bar.
+default = inverted
+option = inverted  Inverted colors on the seek bar.
+option = bar       A second bar.
+option = line      A thin line.
+option = slider    A track behind the marker (diamond and knob styles).
+option = none      Do not show it.
+
+name = visibility
+file = script-opts/osc
+directory = Interface/On-Screen Controller
+help = When the controller is visible.
+default = auto
+option = auto    Show on mouse movement, then hide.
+option = always  Always visible.
+option = never   Never visible.
+
+name = hidetimeout
+file = script-opts/osc
+directory = Interface/On-Screen Controller
+help = <ms> How long the controller stays visible after the mouse stops. Negative values keep it until the mouse leaves the window. Default: 500
+
+name = fadeduration
+file = script-opts/osc
+directory = Interface/On-Screen Controller
+help = <ms> Duration of the fade-out. 0 disables fading. Default: 200
+
+name = deadzonesize
+file = script-opts/osc
+directory = Interface/On-Screen Controller
+help = <0.0-1.0> How much of the window does not trigger the controller. 0 shows it on any mouse movement; 1 only when the mouse is over it. Default: 0.75
+
+name = showwindowed
+file = script-opts/osc
+directory = Interface/On-Screen Controller
+help = Show the controller in windowed mode.
+default = yes
+option = yes
+option = no
+
+name = showfullscreen
+file = script-opts/osc
+directory = Interface/On-Screen Controller
+help = Show the controller in fullscreen.
+default = yes
+option = yes
+option = no
+
+name = idlescreen
+file = script-opts/osc
+directory = Interface/On-Screen Controller
+help = Show the mpv logo and hint text when no file is open.
+default = yes
+option = yes
+option = no
+
+name = scalewindowed
+file = script-opts/osc
+directory = Interface/On-Screen Controller
+help = <number> Size multiplier for the controller in windowed mode. Default: 1.0
+
+name = scalefullscreen
+file = script-opts/osc
+directory = Interface/On-Screen Controller
+help = <number> Size multiplier for the controller in fullscreen. Default: 1.0
+
+name = vidscale
+file = script-opts/osc
+directory = Interface/On-Screen Controller
+help = Scale the controller with the window size.
+default = auto
+option = auto  Follow osd-scale-by-window.
+option = yes
+option = no
+
+name = boxalpha
+file = script-opts/osc
+directory = Interface/On-Screen Controller
+help = <0-255> Transparency of the controller background. 0 is opaque, 255 fully transparent. Default: 80
+
+name = timetotal
+file = script-opts/osc
+directory = Interface/On-Screen Controller
+help = Show the total duration instead of the remaining time.
+default = no
+option = yes
+option = no
+
+name = timems
+file = script-opts/osc
+directory = Interface/On-Screen Controller
+help = Show timecodes with milliseconds.
+default = no
+option = yes
+option = no
+
+name = seekbarkeyframes
+file = script-opts/osc
+directory = Interface/On-Screen Controller
+help = Dragging the seek bar seeks to keyframes (fast). When off, dragging uses exact seeks (slower, more precise).
+default = yes
+option = yes
+option = no
+
+name = windowcontrols
+file = script-opts/osc
+directory = Interface/On-Screen Controller
+help = Show minimize, maximize and close buttons in the controller.
+default = auto
+option = auto  Only when the window has no border.
+option = yes
+option = no
+
+name = font_size
+file = script-opts/context_menu
+os = linux,darwin
+directory = Interface/Context Menu
+help = <number> Font size of the right-click menu that mpv draws itself (Linux, macOS). Encore ships 16. mpv default: 14
+
+name = scale_with_window
+file = script-opts/context_menu
+os = linux,darwin
+directory = Interface/Context Menu
+help = Scale the right-click menu with the window height. Encore ships no, so the menu keeps a constant, readable size.
+default = auto
+option = auto  Follow osd-scale-by-window.
+option = yes
+option = no
+
+name = load-stats-overlay
+file = mpv
+directory = Interface/Built-in Scripts
+help = Load the statistics overlay (i / I keys; right-click → View → Statistics). Takes effect after a restart.
+default = yes
+restart = yes
+option = yes
+option = no
+
+name = load-console
+file = mpv
+directory = Interface/Built-in Scripts
+help = Load the console. Encore's text prompts and mpv's selection menus depend on it. Takes effect after a restart.
+default = yes
+restart = yes
+option = yes
+option = no
+
+name = load-select
+file = mpv
+directory = Interface/Built-in Scripts
+help = Load the selection menus (playlist, tracks, recent files) and the right-click menu. Encore's menu depends on it. Takes effect after a restart.
+default = yes
+restart = yes
+option = yes
+option = no
+
+name = load-context-menu
+file = mpv
+directory = Interface/Built-in Scripts
+help = Load mpv's own drawn context menu, used where no native menu exists (Linux, macOS). Takes effect after a restart.
+default = yes
+restart = yes
+option = yes
+option = no
+
+name = load-positioning
+file = mpv
+directory = Interface/Built-in Scripts
+help = Load the script for panning and zooming images and video with the mouse. Takes effect after a restart.
+default = yes
+restart = yes
+option = yes
+option = no
+
+name = ytdl
+file = mpv
+directory = Interface/Built-in Scripts
+help = Use yt-dlp to play URLs from video sites. yt-dlp must be installed.
+default = yes
+option = yes
+option = no
+
+name = input-default-bindings
+file = mpv
+directory = Input
+help = Enable mpv's built-in default key bindings. When off, only the bindings in your input.conf work.
+default = yes
+restart = yes
+option = yes
+option = no
+
+name = input-doubleclick-time
+file = mpv
+directory = Input
+help = <0-1000 ms> Maximum time between two clicks for them to count as a double-click. Default: 300
+
+name = input-dragging-deadzone
+file = mpv
+directory = Input
+help = <pixels> How far the mouse must move with the button held before the window starts to drag. Default: 3
+
+name = input-media-keys
+file = mpv
+directory = Input
+help = React to the keyboard's media keys (play/pause, next, previous) where the platform supports it.
+default = yes
+restart = yes
+option = yes
+option = no
+
+name = input-cursor
+file = mpv
+directory = Input
+help = Let the window receive mouse input. When off, clicks and the mouse wheel do nothing in the player window.
+default = yes
+option = yes
+option = no
+
+name = input-cursor-passthrough
+file = mpv
+directory = Input
+help = Let mouse clicks pass through the player window to whatever is behind it. Useful for an always-on-top overlay.
+default = no
+option = yes
+option = no
+
+name = input-preprocess-wheel
+file = mpv
+directory = Input
+help = Filter mouse wheel events so that scrolling on one axis is not disturbed by small movements on the other (touchpads).
+default = yes
+option = yes
+option = no
+
+name = input-right-alt-gr
+file = mpv
+os = windows,darwin
+directory = Input
+help = Treat the right Alt key as Alt Gr for typing special characters. When off, it acts as a normal Alt modifier.
+default = yes
+option = yes
+option = no
+
+name = input-gamepad
+file = mpv
+directory = Input
+help = Enable game controller input (needs an mpv build with SDL2).
+default = no
+restart = yes
+option = yes
+option = no
+
+name = input-ime
+file = mpv
+directory = Input
+help = Enable the input method editor in the player window. Needed to type CJK text into the console and Encore prompts; while on, single-key bindings may be intercepted by the IME.
+default = no
+option = yes
+option = no
+
+name = native-keyrepeat
+file = mpv
+directory = Input
+help = Use the system's key repeat delay and rate instead of input-ar-delay and input-ar-rate.
+default = no
+option = yes
+option = no
+
+name = cache-secs
+file = mpv
+directory = Network & Cache
+help = <seconds> How many seconds of media to read ahead when the cache is active. The effective limit is usually demuxer-max-bytes. Default: 3600000 (limited only by size)
+
+name = demuxer-max-back-bytes
+file = mpv
+directory = Network & Cache
+help = <bytesize> How much already-played data is kept for seeking backwards without re-downloading. Suffixes such as KiB and MiB are supported. Default: 50MiB
+
+name = demuxer-readahead-secs
+file = mpv
+directory = Network & Cache
+help = <seconds> How far to read ahead when the cache is not active (local files). Default: 1
+
+name = demuxer-seekable-cache
+file = mpv
+directory = Network & Cache
+help = Allow seeking within the cached range without asking the source again.
+default = auto
+option = auto  Enabled whenever the cache is active.
+option = yes
+option = no
+
+name = cache-pause
+file = mpv
+directory = Network & Cache
+help = Pause playback when the cache runs empty and resume once it has refilled, instead of stuttering.
+default = yes
+option = yes
+option = no
+
+name = cache-pause-wait
+file = mpv
+directory = Network & Cache
+help = <seconds> How much must be buffered before playback resumes after a cache pause. Default: 1
+
+name = cache-pause-initial
+file = mpv
+directory = Network & Cache
+help = Also buffer cache-pause-wait seconds before playback starts.
+default = no
+option = yes
+option = no
+
+name = cache-on-disk
+file = mpv
+directory = Network & Cache
+help = Keep the cache in a temporary file on disk instead of in memory, allowing a much larger demuxer-max-bytes.
+default = no
+option = yes
+option = no
+
+name = demuxer-cache-dir
+file = mpv
+type = folder
+width = 500
+directory = Network & Cache
+help = Folder for the on-disk cache. Default: the cache folder in mpv's config directory.
+
+name = stream-buffer-size
+file = mpv
+directory = Network & Cache
+help = <bytesize> Size of the low-level read buffer. Larger values can help with high-bitrate files on slow network shares. Default: 128KiB
+
+name = network-timeout
+file = mpv
+directory = Network & Cache
+help = <seconds> Give up on a network connection after this long without a response. Default: 60
+
+name = user-agent
+file = mpv
+width = 400
+directory = Network & Cache
+help = The User-Agent sent with HTTP requests. Default: libmpv
+
+name = http-proxy
+file = mpv
+width = 400
+directory = Network & Cache
+help = <http://host:port> HTTP proxy used for network streams. By default the http_proxy environment variable is used.
+
+name = http-header-fields
+file = mpv
+width = 500
+directory = Network & Cache
+help = Extra HTTP headers sent with requests, comma-separated, e.g. 'Referer: https://example.com','Accept-Language: en'.
+
+name = cookies
+file = mpv
+directory = Network & Cache
+help = Send cookies from cookies-file with HTTP requests.
+default = no
+option = yes
+option = no
+
+name = cookies-file
+file = mpv
+type = file
+width = 500
+directory = Network & Cache
+help = Path to a Netscape-format cookies.txt file used when cookies is on.
+
+name = tls-verify
+file = mpv
+directory = Network & Cache
+help = Verify the server certificate of HTTPS connections. Disable only for servers with self-signed certificates that you trust.
+default = yes
+option = yes
+option = no
+
+name = hls-bitrate
+file = mpv
+directory = Network & Cache
+help = <no|min|max|bitrate> Which quality variant of an HLS stream is selected. A number picks the highest variant not exceeding that bitrate in bits per second. Default: max
+
+name = rtsp-transport
+file = mpv
+directory = Network & Cache
+help = Transport used for RTSP streams such as IP cameras.
+default = tcp
+option = tcp
+option = udp
+option = http
+option = udp_multicast
+option = lavf   Let FFmpeg decide.
+
+name = ytdl-format
+file = mpv
+width = 500
+directory = Network & Cache/YouTube & Streaming
+help = <format> The quality yt-dlp selects, in yt-dlp's format syntax. Example for at most 1080p: bestvideo[height<=?1080]+bestaudio/best. Default: bestvideo+bestaudio/best
+
+name = ytdl-raw-options
+file = mpv
+width = 500
+directory = Network & Cache/YouTube & Streaming
+help = Extra options passed to yt-dlp as comma-separated key=value pairs without the leading dashes, e.g. cookies-from-browser=firefox,sub-langs=en or write-auto-subs=.
+
+name = manage-shaders
+directory = Video
+command = script-binding encore_shaders/open
+help = Open the shader manager: add GLSL shaders, choose how each runs, and group them into presets.
+
+name = manage-bookmarks
+directory = Playback/Seeking & Chapters
+command = script-binding encore_bookmarks/open
+help = Open the bookmarks for the current file: jump to, rename or delete them.
+
+name = media-information
+directory = Encore
+command = script-binding encore_mediainfo/show
+help = Show a detailed report of the current file and its streams.
+
+name = edit-mpv-conf
+directory = Encore
+command = script-binding select/edit-config-file
+help = Open mpv.conf in your text editor. The settings editor re-reads it the next time it opens.
+
+name = edit-input-conf
+directory = Encore
+command = script-binding select/edit-input-conf
+help = Open input.conf (key bindings) in your text editor.
