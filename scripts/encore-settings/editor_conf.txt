@@ -1447,12 +1447,50 @@ option = no
 
 name = deinterlace
 file = mpv
-directory = Video
-help = Deinterlace the video.
+directory = Video/Deinterlacing
+help = Deinterlace interlaced video (TV recordings, DVDs, some Blu-rays), which otherwise shows comb-like artifacts on motion. yes always deinterlaces; auto only frames flagged as interlaced (flags are sometimes wrong, which is why it is not the default). The filter used is chosen with deinterlace-filter. Toggle at runtime with the d key or right-click → Video → Deinterlace.
 default = no
 option = no    Never deinterlace.
 option = yes   Always deinterlace.
 option = auto  Deinterlace only frames flagged as interlaced.
+
+name = deinterlace-field-parity
+file = mpv
+directory = Video/Deinterlacing
+help = The order of the two fields in each interlaced frame. Wrong order makes motion judder back and forth. auto reads it from the video, which is almost always right; force tff or bff only for a file that is flagged wrongly.
+default = auto
+option = auto  Detect from the video.
+option = tff   Top field first (most HD and PAL material).
+option = bff   Bottom field first (most NTSC DV).
+
+name = deinterlace-filter
+file = encore
+directory = Video/Deinterlacing
+notify = encore_deinterlace reload
+help = Which filter deinterlaces when deinterlacing is on. auto is mpv's own choice: bwdif in software, or the hardware decoder's post-processor. Software filters (bwdif, yadif, w3fdif, estdif) need software decoding or a -copy hwdec; the GPU ones need frames from the matching hardware decoder (bwdif_vulkan: hwdec=vulkan; *_cuda: hwdec=nvdec; vavpp: hwdec=vaapi; vdpaupp: hwdec=vdpau; d3d11vpp: hwdec=d3d11va).
+default = auto
+option = auto          mpv's choice (bwdif, or the hardware decoder's own).
+option = bwdif         Software. Good quality, fast: mpv's usual pick.
+option = yadif         Software. Older and slightly softer; very fast.
+option = w3fdif        Software. Martin Weston three-field filter, from BBC R&D.
+option = estdif        Software. Edge slope tracing: cleaner diagonals, slower.
+option = bwdif_vulkan  GPU, for hwdec=vulkan.
+option-linux = bwdif_cuda    GPU, for hwdec=nvdec (NVIDIA).
+option-linux = yadif_cuda    GPU, for hwdec=nvdec (NVIDIA).
+option-linux = vavpp         VA-API post-processing (Intel, AMD), for hwdec=vaapi. Picks the best algorithm the driver offers.
+option-linux = vdpaupp       VDPAU post-processing, for hwdec=vdpau.
+option-windows = bwdif_cuda  GPU, for hwdec=nvdec (NVIDIA).
+option-windows = yadif_cuda  GPU, for hwdec=nvdec (NVIDIA).
+option-windows = d3d11vpp    Direct3D 11 video processor, for hwdec=d3d11va.
+
+name = deinterlace-output
+file = encore
+directory = Video/Deinterlacing
+notify = encore_deinterlace reload
+help = For the software and CUDA/Vulkan filters: field outputs one frame per field (50i becomes 50p), which keeps motion as smooth as on a TV; frame keeps the original frame rate (50i becomes 25p) and halves the work. Only used when deinterlace-filter is not auto.
+default = field
+option = field  One frame per field: smooth motion (recommended).
+option = frame  One frame per frame: half the frame rate, less work.
 
 name = framedrop
 file = mpv
