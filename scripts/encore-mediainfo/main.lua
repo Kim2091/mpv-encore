@@ -151,7 +151,8 @@ local function add_video(r, t, vparams)
         r:field("Primaries", vparams.primaries)
         r:field("Transfer", vparams.gamma)
         r:field("Matrix", vparams.colormatrix)
-        if vparams["sig-peak"] and vparams["sig-peak"] > 1 then
+        -- sig-peak is deprecated; only fall back to it without max-luma
+        if not vparams["max-luma"] and vparams["sig-peak"] and vparams["sig-peak"] > 1 then
             r:field("HDR peak", string.format("%.0f%% of SDR", vparams["sig-peak"] * 100))
         end
         if vparams["max-luma"] and vparams["max-luma"] > 0 then
@@ -270,7 +271,7 @@ local active        -- single-instance guard
 
 local function show()
     if mp.get_property_native("idle-active") or not mp.get_property("path") then
-        mp.osd_message("Nothing is playing.", 2)
+        mp.osd_message("Nothing is playing", 2)
         return
     end
     if active and not active.closed then return end
@@ -288,7 +289,8 @@ local function show()
     end
 
     active = panel.open({
-        title = "media info",
+        title = "Media Info",
+        activate_label = "copy",
         items = items,
         category_of = function(_, it) return it.cat end,
         label_of    = function(_, it) return it.name end,
@@ -304,8 +306,11 @@ local function show()
             }
         end,
         on_activate = function(_, it)
-            mp.set_property("clipboard/text", it.value)
-            mp.osd_message("Copied: " .. it.value, 2)
+            if mp.set_property("clipboard/text", it.value) then
+                mp.osd_message("Copied: " .. it.value, 2)
+            else
+                mp.osd_message("Couldn't copy: mpv has no clipboard access here", 4)
+            end
         end,
         empty_detail = "Select a field to see its full value.",
     })
@@ -313,3 +318,4 @@ end
 
 mp.add_key_binding(nil, "show", show)
 mp.register_script_message("show", show)
+mp.register_script_message("open", show)   -- every Encore panel answers "open"

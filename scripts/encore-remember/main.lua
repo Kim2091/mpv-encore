@@ -33,9 +33,10 @@ package.path = mp.command_native({ "expand-path", "~~/script-modules/?.lua" })
     .. ";" .. package.path
 
 local config = require "encore-config"
+local fs = require "encore-fs"
 local msg = require "mp.msg"
 
-local MPV_CONF = mp.command_native({ "expand-path", "~~home/mpv.conf" })
+local MPV_CONF = fs.expand("~~home/mpv.conf")
 
 -- Each group: an encore.conf toggle option name, and the properties it remembers.
 -- A property is { read = "<get-property name>", write = "<mpv.conf option name>" };
@@ -82,66 +83,39 @@ end
 -- scope, in place. Comments, other options, `[sections]`/`[profiles]`, blank
 -- lines, the file's line endings and a leading BOM are all preserved. Keys not
 -- already present are inserted just before the first `[section]` (never inside a
--- profile, where a global option could be mis-scoped or rejected). The write goes
--- through a temp file + rename, so a crash mid-write can't truncate the config.
+-- profile, where a global option could be mis-scoped or rejected). The write is
+-- atomic (encore-fs), so a crash mid-write can't truncate the config.
 local function persist(pairs_list)
-    local raw = ""
-    local f = io.open(MPV_CONF, "rb")
-    if f then raw = f:read("*a") or ""; f:close() end
+    fs.edit_lines(MPV_CONF, function(lines)
+        -- last line index of the global region (everything before the first section)
+        local global_end = #lines
+        for i, l in ipairs(lines) do
+            if l:match("^%s*%[") then global_end = i - 1; break end
+        end
 
-    local bom = ""
-    if raw:sub(1, 3) == "\239\187\191" then bom = raw:sub(1, 3); raw = raw:sub(4) end
-    local nl = raw:find("\r\n", 1, true) and "\r\n" or "\n"
-
-    local lines = {}
-    if raw ~= "" then
-        local norm = raw:gsub("\r\n", "\n"):gsub("\r", "\n")
-        if norm:sub(-1) ~= "\n" then norm = norm .. "\n" end
-        for line in norm:gmatch("(.-)\n") do lines[#lines + 1] = line end
-    end
-
-    -- last line index of the global region (everything before the first section)
-    local global_end = #lines
-    for i, l in ipairs(lines) do
-        if l:match("^%s*%[") then global_end = i - 1; break end
-    end
-
-    for _, kv in ipairs(pairs_list) do
-        local key, val = kv[1], kv[2]
-        local esc = key:gsub("%-", "%%-")          -- option names use '-'
-        local replaced = false
-        for i = 1, global_end do
-            local l = lines[i]
-            if l:gsub("^%s+", ""):sub(1, 1) ~= "#" and l:match("^%s*" .. esc .. "%s*=") then
-                lines[i] = (l:match("^(%s*)")) .. key .. "=" .. val
-                replaced = true
-                break
+        for _, kv in ipairs(pairs_list) do
+            local key, val = kv[1], fs.escape_conf_value(kv[2])
+            local esc = key:gsub("%-", "%%-")          -- option names use '-'
+            local replaced = false
+            for i = 1, global_end do
+                local l = lines[i]
+                local body = l:gsub("^%s*%-%-", ""):gsub("^%s+", "")
+                -- key=value, a bare flag (key / no-key), with an optional comment
+                if body:sub(1, 1) ~= "#" and (body:match("^" .. esc .. "%s*=")
+                    or body:match("^" .. esc .. "%s*$") or body:match("^" .. esc .. "%s+#")
+                    or body:match("^no%-" .. esc .. "%s*$") or body:match("^no%-" .. esc .. "%s+#")) then
+                    lines[i] = (l:match("^(%s*)")) .. key .. "=" .. val
+                    replaced = true
+                    break
+                end
+            end
+            if not replaced then
+                table.insert(lines, global_end + 1, key .. "=" .. val)
+                global_end = global_end + 1
             end
         end
-        if not replaced then
-            table.insert(lines, global_end + 1, key .. "=" .. val)
-            global_end = global_end + 1
-        end
-    end
-
-    -- atomic-ish replace: write a temp file, then rename over the original
-    local tmp = MPV_CONF .. ".encore-tmp"
-    local w, err = io.open(tmp, "wb")
-    if not w then
-        msg.error("could not write " .. tmp .. ": " .. tostring(err))
-        return
-    end
-    w:write(bom .. table.concat(lines, nl))
-    if #lines > 0 then w:write(nl) end
-    w:close()
-
-    os.remove(MPV_CONF)                            -- Windows rename won't overwrite
-    local ok, rerr = os.rename(tmp, MPV_CONF)
-    if not ok then
-        msg.error("could not replace mpv.conf (" .. tostring(rerr) ..
-                  "); new content saved at " .. tmp)
-        return
-    end
+        return lines
+    end)
     msg.verbose("remembered " .. #pairs_list .. " option(s) to mpv.conf")
 end
 

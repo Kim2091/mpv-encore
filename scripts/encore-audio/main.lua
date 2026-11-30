@@ -38,13 +38,11 @@
 package.path = mp.command_native({ "expand-path", "~~/script-modules/?.lua" })
     .. ";" .. package.path
 
-local utils = require "mp.utils"
 local msg = require "mp.msg"
 local config = require "encore-config"
+local fs = require "encore-fs"
 
-local function expand(p) return mp.command_native({ "expand-path", p }) end
-
-local STORE = expand("~~home/encore-audio.json")
+local STORE = fs.expand("~~home/encore-audio.json")
 local LABEL = "loudness"
 
 -- Baked defaults for the tunable knobs. These MUST match the `default =` values
@@ -147,25 +145,14 @@ end
 local mode = "off"
 
 local function load_mode()
-    local f = io.open(STORE, "rb")
-    if not f then return end
-    local raw = f:read("*a"); f:close()
-    local data = raw and raw ~= "" and utils.parse_json(raw) or nil
+    local data = fs.json_load(STORE)
     if type(data) == "table" and type(data.mode) == "string"
         and (data.mode == "off" or FILTERS[data.mode]) then
         mode = data.mode
     end
 end
 
--- Small state file; a temp-then-rename keeps a crash from leaving it half-written.
-local function save_mode()
-    local tmp = STORE .. ".tmp"
-    local w, err = io.open(tmp, "wb")
-    if not w then msg.error("cannot write " .. tmp .. ": " .. tostring(err)); return end
-    w:write(utils.format_json({ mode = mode })); w:close()
-    os.remove(STORE)                 -- os.rename won't overwrite on Windows
-    os.rename(tmp, STORE)
-end
+local function save_mode() fs.json_save(STORE, { mode = mode }) end
 
 -- --------------------------------------------------------------------------
 -- Applying the filter
@@ -192,7 +179,7 @@ local function apply()
     mp.set_property("user-data/encore-audio-mode", mode)
 end
 
-local LABELS = { off = "off", leveling = "Leveling", night = "Night mode" }
+local LABELS = { off = "Off", leveling = "Leveling", night = "Night mode" }
 
 local function set_mode(m, announce)
     if m ~= "off" and not FILTERS[m] then
@@ -203,7 +190,7 @@ local function set_mode(m, announce)
     apply()
     save_mode()
     if announce ~= false then
-        mp.osd_message("Audio: " .. LABELS[mode], 2)
+        mp.osd_message("Loudness: " .. LABELS[mode], 2)
     end
 end
 
@@ -232,7 +219,7 @@ mp.register_script_message("reload", function(arg)
     build_filters()
     apply()
     if arg ~= "quiet" then
-        mp.osd_message("Audio: reloaded (" .. LABELS[mode] .. ")", 2)
+        mp.osd_message("Loudness: settings reloaded", 2)
     end
 end)
 

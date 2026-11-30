@@ -24,11 +24,13 @@ local utils = require "mp.utils"
 local msg = require "mp.msg"
 local panel = require "encore-panel"
 
-local function expand(p) return mp.command_native({ "expand-path", p }) end
+local fs = require "encore-fs"
+local expand = fs.expand
 
 local STORE = expand("~~home/encore-shaders.json")
 local SHADERS_DIR = expand("~~home/shaders")
-local is_windows = mp.get_property_native("platform") == "windows"
+local platform = require "encore-platform"
+local is_windows = platform.is_windows
 
 -- Stored shaders: { {name=, path="~~/shaders/x.glsl", mode="always"|"key"|"manual",
 --                    key=, opts={"param=value", ...}}, ... }
@@ -52,10 +54,7 @@ local preconfigured = {}
 local function load_shaders()
     shaders = {}
     presets = {}
-    local f = io.open(STORE, "rb")
-    if not f then return end
-    local raw = f:read("*a"); f:close()
-    local data = raw and raw ~= "" and utils.parse_json(raw) or nil
+    local data = fs.json_load(STORE)
     if type(data) ~= "table" then return end
     if data.shaders == nil and data.presets == nil then
         -- legacy array form: the whole document is the shader list
@@ -80,27 +79,9 @@ local function load_shaders()
     end
 end
 
--- Write `bytes` to `path` as safely as we can: write a temp file, move the
--- original aside to a .bak, swap the temp in, then drop the .bak. On any failure
--- the original is restored, so a crash or error can't lose the user's file (this
--- matters: it also rewrites the user's hand-edited mpv.conf / input.conf).
-local function atomic_replace(path, bytes)
-    local tmp = path .. ".encore-tmp"
-    local w, err = io.open(tmp, "wb")
-    if not w then msg.error("cannot write " .. tmp .. ": " .. tostring(err)); return false end
-    w:write(bytes); w:close()
-    local bak = path .. ".encore-bak"
-    os.remove(bak)
-    os.rename(path, bak)                 -- move original aside (no-op if it didn't exist)
-    local ok, rerr = os.rename(tmp, path)
-    if not ok then
-        os.rename(bak, path)            -- restore the original on failure
-        msg.error("cannot replace " .. path .. ": " .. tostring(rerr))
-        return false
-    end
-    os.remove(bak)
-    return true
-end
+-- every write goes through encore-fs's atomic replace (a crash can't lose the
+-- user's file: it also rewrites their hand-edited mpv.conf / input.conf)
+local atomic_replace = fs.write_atomic
 
 local function save_shaders()
     return atomic_replace(STORE, utils.format_json({ shaders = shaders, presets = presets }))
@@ -125,7 +106,7 @@ local function is_active(path) return active_set()[path] == true end
 
 local function warn_vo()
     if not vo_supports_shaders() then
-        mp.osd_message("Shaders need --vo=gpu or gpu-next to take effect.", 4)
+        mp.osd_message("Shaders need vo=gpu-next or gpu to take effect", 4)
     end
 end
 
@@ -223,11 +204,8 @@ function canon(p)
     return e
 end
 
-local function basename(p)
-    return (p:gsub("[/\\]+$", "")):match("([^/\\]+)$") or p
-end
-
-local function trim(s) return (s:gsub("^%s+", ""):gsub("%s+$", "")) end
+local basename = fs.basename
+local trim = fs.trim
 
 -- Is this path already one of our managed shaders?
 local function is_managed(path)
@@ -628,7 +606,7 @@ local function register_keys()
             note(sh.key, "shader “" .. label .. "”")
             mp.add_key_binding(sh.key, name, function()
                 toggle(path)
-                mp.osd_message((is_active(path) and "Shader on: " or "Shader off: ") .. label, 2)
+                mp.osd_message("Shader: " .. label .. (is_active(path) and " on" or " off"), 2)
             end)
             registered[#registered + 1] = name
         end
@@ -641,7 +619,7 @@ local function register_keys()
             note(pre.key, "preset “" .. label .. "”")
             mp.add_key_binding(pre.key, name, function()
                 toggle_preset(p)
-                mp.osd_message((preset_active(p) and "Preset on: " or "Preset off: ") .. label, 2)
+                mp.osd_message("Shader preset: " .. label .. (preset_active(p) and " on" or " off"), 2)
             end)
             registered[#registered + 1] = name
         end
@@ -671,39 +649,34 @@ local function scan_folder()
     return out
 end
 
--- A native file picker on Windows. The chosen file is COPIED into ~~/shaders
--- (the folder is created if missing) so shaders live alongside the config and
--- stay portable; cb is called with the resulting "~~/shaders/<name>" path. If the
--- file is already in that folder it's used in place (no self-copy).
+-- A native file picker (encore-platform: Windows dialog, kdialog / zenity on
+-- Linux). The chosen file is COPIED into ~~/shaders (created if missing) so
+-- shaders live alongside the config and stay portable; cb gets the resulting
+-- "~~/shaders/<name>" path. A file already in that folder is used in place.
 local function browse_dialog(cb)
-    if not is_windows then
-        mp.osd_message("Put shader files in " .. SHADERS_DIR .. " to add them.", 4)
+    if not platform.has_dialog() then
+        mp.osd_message("Put shader files in " .. SHADERS_DIR .. " to add them", 4)
         return
     end
-    local dir = SHADERS_DIR:gsub("/", "\\"):gsub("'", "''")
-    local script = table.concat({
-        "Add-Type -AssemblyName System.Windows.Forms;",
-        "$d = New-Object System.Windows.Forms.OpenFileDialog;",
-        "$d.Title='Select a shader';",
-        "$d.Filter='Shaders|*.glsl;*.hook;*.glslc|All files|*.*';",
-        "$dir='" .. dir .. "';",
-        "$d.InitialDirectory=$dir;",
-        "if ($d.ShowDialog() -eq 'OK') {",
-        "  $src=$d.FileName;",
-        "  if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null };",
-        "  $name=[System.IO.Path]::GetFileName($src);",
-        "  $dest=Join-Path $dir $name;",
-        "  if ([System.IO.Path]::GetFullPath($src) -ne [System.IO.Path]::GetFullPath($dest)) { Copy-Item -LiteralPath $src -Destination $dest -Force };",
-        "  [Console]::Out.Write($name)",
-        "}",
-    }, " ")
-    mp.command_native_async({
-        name = "subprocess", playback_only = false, capture_stdout = true,
-        args = { "powershell", "-NoProfile", "-NonInteractive", "-STA", "-Command", script },
-    }, function(ok, res)
-        local name = (ok and res and res.status == 0 and (res.stdout or "")) or ""
-        name = name:gsub("%s+$", "")
-        if name == "" then return end
+    platform.open_dialog({
+        title = "Select a shader",
+        filters = { { name = "Shaders", exts = { "glsl", "hook", "glslc" } } },
+        dir = file_exists(SHADERS_DIR) and SHADERS_DIR or nil,
+    }, function(paths)
+        local src = paths[1]
+        if not src then return end
+        local name = basename(src)
+        local dest = utils.join_path(SHADERS_DIR, name)
+        if canon(src) ~= canon(dest) then
+            platform.mkdir_p(SHADERS_DIR)
+            local data = fs.read_file(src)
+            local w = data and io.open(dest, "wb")
+            if not w then
+                mp.osd_message("Couldn't copy " .. name .. " into " .. SHADERS_DIR, 4)
+                return
+            end
+            w:write(data); w:close()
+        end
         cb("~~/shaders/" .. name)        -- always portable, now inside the folder
     end)
 end
@@ -887,13 +860,13 @@ local function add_shader(menu, path)
     defer(function() configure_shader(menu, sh) end)
 end
 
--- the "＋ Add shader…" flow: pick from the folder, or browse (Windows)
+-- the "＋ Add shader…" flow: pick from the folder, or browse (native dialog)
 add_flow = function(menu)
     local opts = {}
     for _, f in ipairs(scan_folder()) do
         opts[#opts + 1] = { label = f.name, value = f.path }
     end
-    if is_windows then
+    if platform.has_dialog() then
         opts[#opts + 1] = { label = "Browse for a file…", value = "__browse__" }
     end
     if #opts == 0 then
@@ -926,7 +899,7 @@ local function prune_missing(menu)
         end
     end
     if removed > 0 then save_shaders(); register_keys() end
-    mp.osd_message("Pruned " .. removed .. " missing shader" .. (removed == 1 and "" or "s") .. ".", 3)
+    mp.osd_message("Pruned " .. removed .. " missing shader" .. (removed == 1 and "" or "s"), 2)
     menu:reload(build_items())
 end
 
@@ -1046,7 +1019,8 @@ preset_actions = function(menu, pre)
 end
 
 local MODEL = {
-    title = "shaders",
+    title = "Shaders",
+    activate_label = "actions",
     category_of = function(_, it) return it.cat end,
     label_of    = function(_, it) return it.name end,
     search_text = function(_, it) return (it.name .. " " .. (it.path or "")):lower() end,
@@ -1102,12 +1076,7 @@ local MODEL = {
                     text = "Enter to toggle it now, change how it runs, set options, "
                         .. "reorder, rename or remove it.", c = "dim" }
             end
-            if not vo_supports_shaders() then
-                b[#b + 1] = { t = "gap" }
-                b[#b + 1] = { t = "text",
-                    text = "Note: your video output is " .. tostring(mp.get_property("current-vo"))
-                        .. "; shaders need vo=gpu or gpu-next.", c = "faint" }
-            end
+
             return b
         elseif it.kind == "preset" then
             local pre = it.ref
@@ -1157,7 +1126,7 @@ local MODEL = {
                 { t = "title", text = "Add a shader" },
                 { t = "gap" },
                 { t = "text", text = "Pick a shader file to manage"
-                    .. (is_windows and " (from your shaders folder, or browse for one)" or "") .. "." },
+                    .. (platform.has_dialog() and " (from your shaders folder, or browse for one)" or "") .. "." },
                 { t = "gap" },
                 { t = "text", text = "Shader files live in:", c = "dim" },
                 { t = "text", text = SHADERS_DIR, c = "dim" },
@@ -1219,7 +1188,7 @@ local MODEL = {
                 on_pick = function(v) defer(function()
                     if v == "import" then
                         if import_one(e) then
-                            mp.osd_message("Imported " .. it.name .. " into Encore.", 2)
+                            mp.osd_message("Imported " .. it.name .. " into Encore", 2)
                         else
                             mp.osd_message("Couldn't import " .. it.name
                                 .. " — it may be set inside a profile.", 4)
@@ -1236,7 +1205,7 @@ local MODEL = {
                 for _, p in ipairs(preconfigured) do list[#list + 1] = p end
                 local ok = 0
                 for _, p in ipairs(list) do if import_one(p) then ok = ok + 1 end end
-                mp.osd_message("Imported " .. ok .. " of " .. #list .. " from mpv.conf.", 3)
+                mp.osd_message("Imported " .. ok .. " of " .. #list .. " shaders", 2)
                 menu:reload(build_items())
             end)
         end
@@ -1248,6 +1217,23 @@ local MODEL = {
 -- ---------------------------------------------------------------------------
 -- Entry point + startup
 -- ---------------------------------------------------------------------------
+
+-- When the video output can't run shaders, every detail pane leads with a
+-- note and a link to the video output setting.
+local item_detail = MODEL.detail
+MODEL.detail = function(menu, it)
+    local b = item_detail(menu, it)
+    if vo_supports_shaders() then return b end
+    local note = {
+        { t = "text", text = "Your video output is " .. tostring(mp.get_property("current-vo"))
+            .. "; shaders need vo=gpu-next or gpu.", c = "dim" },
+        { t = "action", text = "Open video output settings…",
+          command = "script-message-to encore_settings open Video" },
+        { t = "gap" },
+    }
+    for _, blk in ipairs(b) do note[#note + 1] = blk end
+    return note
+end
 
 local function open_manager()
     if active_menu and not active_menu.closed then return end

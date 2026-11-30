@@ -22,56 +22,29 @@
 package.path = mp.command_native({ "expand-path", "~~/script-modules/?.lua" })
     .. ";" .. package.path
 
-local utils = require "mp.utils"
-local msg = require "mp.msg"
 local input = require "mp.input"
 local panel = require "encore-panel"
+local fs = require "encore-fs"
 
-local STORE = mp.command_native({ "expand-path", "~~home/encore-bookmarks.json" })
+local STORE = fs.expand("~~home/encore-bookmarks.json")
 
 -- ---------------------------------------------------------------------------
 -- Persistence: { [filekey] = { {pos=<seconds>, label=<string>}, ... }, ... }
 -- ---------------------------------------------------------------------------
 
 local function load_all()
-    local f = io.open(STORE, "rb")
-    if not f then return {} end
-    local raw = f:read("*a"); f:close()
-    if not raw or raw == "" then return {} end
-    local data = utils.parse_json(raw)
+    local data = fs.json_load(STORE, {})
     return type(data) == "table" and data or {}
 end
 
-local function save_all(data)
-    local tmp = STORE .. ".encore-tmp"
-    local w, err = io.open(tmp, "wb")
-    if not w then
-        msg.error("could not write " .. tmp .. ": " .. tostring(err))
-        return false
-    end
-    w:write(utils.format_json(data))
-    w:close()
-    os.remove(STORE)                                   -- Windows rename won't overwrite
-    local ok, rerr = os.rename(tmp, STORE)
-    if not ok then
-        msg.error("could not replace bookmarks store: " .. tostring(rerr))
-        return false
-    end
-    return true
-end
+local function save_all(data) return fs.json_save(STORE, data) end
 
 -- Stable key for the current file: absolute path for local files, the URL itself
 -- for streams. Returns nil when nothing is playing.
 local function current_key()
     local path = mp.get_property("path")
     if not path or path == "" then return nil end
-    if path:match("^%a[%w%+%-%.]*://") then return path end   -- URL: use as-is
-    local is_abs = path:match("^%a:[\\/]") or path:match("^[\\/]")
-    if not is_abs then
-        local cwd = mp.get_property("working-directory")
-        if cwd and cwd ~= "" then path = utils.join_path(cwd, path) end
-    end
-    return path
+    return fs.abs_path(path)
 end
 
 -- ---------------------------------------------------------------------------
@@ -97,7 +70,7 @@ end
 -- bookmarks for the current file, sorted by position; or nil + reason
 local function current_list()
     local key = current_key()
-    if not key then return nil, "Nothing is playing." end
+    if not key then return nil, "Nothing is playing" end
     local list = load_all()[key] or {}
     table.sort(list, function(a, b) return (a.pos or 0) < (b.pos or 0) end)
     return list, key
@@ -112,9 +85,9 @@ local function store_bookmark(key, pos, label)
     data[key] = data[key] or {}
     table.insert(data[key], { pos = pos, label = label or "" })
     if save_all(data) then
-        mp.osd_message("Bookmark added at " .. timestamp(pos), 2)
+        mp.osd_message("Bookmark added: " .. timestamp(pos), 2)
     else
-        mp.osd_message("Could not save bookmark.", 3)
+        mp.osd_message("Couldn't save the bookmark", 4)
     end
 end
 
@@ -128,7 +101,7 @@ local function remove_bookmark(key, victim)
         end
     end
     if #arr == 0 then data[key] = nil else data[key] = arr end
-    if not save_all(data) then mp.osd_message("Could not save bookmarks.", 3) end
+    if not save_all(data) then mp.osd_message("Couldn't save bookmarks", 4) end
 end
 
 local function rename_bookmark(key, victim, label)
@@ -146,9 +119,9 @@ end
 -- add("Intro")    save immediately under that name, no prompt
 local function add(label)
     local key = current_key()
-    if not key then mp.osd_message("Nothing is playing.", 2); return end
+    if not key then mp.osd_message("Nothing is playing", 2); return end
     local pos = mp.get_property_number("time-pos")
-    if not pos then mp.osd_message("No playback position yet.", 2); return end
+    if not pos then mp.osd_message("No playback position yet", 2); return end
 
     if label ~= nil then
         store_bookmark(key, pos, label)
@@ -156,6 +129,7 @@ local function add(label)
     end
     -- Pre-fill the prompt with the timestamp so a single Enter accepts it.
     input.get({
+        id = "encore/bookmark-name",
         prompt = "Bookmark name:",
         default_text = timestamp(pos),
         submit = function(text) store_bookmark(key, pos, text); input.terminate() end,
@@ -174,11 +148,11 @@ local function delete(arg)
     for _, b in ipairs(items) do
         if (b.label or "") == arg or timestamp(b.pos) == arg then
             remove_bookmark(key, b)
-            mp.osd_message("Bookmark deleted.", 1.5)
+            mp.osd_message("Bookmark deleted", 2)
             return
         end
     end
-    mp.osd_message("No bookmark named '" .. arg .. "'.", 2)
+    mp.osd_message("No bookmark named '" .. arg .. "'", 4)
 end
 
 -- ---------------------------------------------------------------------------
@@ -190,8 +164,8 @@ local active        -- single-instance guard
 
 -- redefined here (the forward declaration above keeps `delete` able to call it)
 function open()
-    local _, key = current_list()
-    if not key then mp.osd_message("Nothing is playing.", 2); return end
+    local list, key = current_list()
+    if not list then mp.osd_message(key, 2); return end
     if active and not active.closed then return end
 
     -- current items: every bookmark for this file, plus an "add" row
@@ -207,8 +181,10 @@ function open()
     end
 
     active = panel.open({
-        title = "bookmarks",
+        title = "Bookmarks",
         start_in_list = true,
+        activate_label = "actions",
+        reset_label = "delete",
         items = build_items(),
         category_of = function(_, it) return it.cat end,
         label_of    = function(_, it) return it.name end,
@@ -261,7 +237,7 @@ function open()
                 on_pick = function(v) defer(function()
                     if v == "jump" then
                         mp.commandv("seek", b.pos, "absolute+exact")
-                        mp.osd_message("Jumped to " .. describe(b), 1.5)
+                        mp.osd_message("Jumped to " .. describe(b), 2)
                         menu:close()
                     elseif v == "rename" then
                         menu:ask_text{
@@ -279,6 +255,14 @@ function open()
                     end
                 end) end,
             }
+        end,
+        -- Del deletes the focused bookmark
+        on_reset = function(menu, it)
+            if it.kind ~= "bookmark" then return end
+            local k = current_key()
+            if k then remove_bookmark(k, it.ref) end
+            mp.osd_message("Bookmark deleted", 2)
+            menu:reload(build_items())
         end,
         empty_detail = "Select a bookmark.",
     })
