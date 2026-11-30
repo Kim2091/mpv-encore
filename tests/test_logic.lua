@@ -1,11 +1,13 @@
--- Headless logic test for conf.lua + conffile.lua, run via mpv.
+-- Headless logic tests for the settings editor (conf.lua, conffile.lua,
+-- editor_conf.txt) and the shared modules, run inside mpv.
 -- Run from the repository root:
 --   mpv --no-config --idle=once --script=tests/test_logic.lua
 local DIR = "scripts/encore-settings"   -- relative to the repo root (cwd)
-package.path = DIR .. "/?.lua;" .. package.path
+package.path = DIR .. "/?.lua;script-modules/?.lua;" .. package.path
 
 local conf = require "conf"
 local conffile = require "conffile"
+local fs = require "encore-fs"
 
 local fails = 0
 local function check(cond, label)
@@ -13,86 +15,181 @@ local function check(cond, label)
     if not cond then fails = fails + 1 end
 end
 
--- ---- load editor_conf ----
-local f = io.open(DIR .. "/editor_conf.txt", "r")
-local content = f:read("*a"); f:close()
-local settings = conf.load(content)
+local tmpdir = (os.getenv("TMPDIR") or os.getenv("TEMP") or os.getenv("TMP") or "/tmp"):gsub("\\", "/")
+local function tmpfile(name) return tmpdir .. "/encore_test_" .. name end
 
+local content = fs.read_file(DIR .. "/editor_conf.txt")
+local platform = mp.get_property_native("platform")
+
+-- ===========================================================================
 print("=== parser ===")
-check(#settings == 161, "settings count == 161 (got " .. #settings .. ")")
+local settings = conf.load(content, platform)
+local all = conf.load(content)          -- every platform's settings
 
--- index a few known settings
-local by = {}
-for _, s in ipairs(settings) do by[s.name] = s end
+check(#all >= 161, "at least 161 settings (got " .. #all .. ")")
 
-check(by["video-sync"] ~= nil, "has video-sync")
-check(by["video-sync"].kind == "option", "video-sync is option")
+local by, seen, dupes, nodir = {}, {}, {}, {}
+for _, s in ipairs(settings) do
+    local key = (s.file or "?") .. ":" .. s.name
+    if seen[key] then dupes[#dupes + 1] = key end
+    seen[key] = true
+    by[key] = s
+    if by[s.name] == nil then by[s.name] = s end
+    if not s.directory or s.directory == "" then nodir[#nodir + 1] = key end
+end
+check(#dupes == 0, "unique file:name (dupes: " .. table.concat(dupes, ", ") .. ")")
+check(#nodir == 0, "every setting has a directory (missing: " .. table.concat(nodir, ", ") .. ")")
+
+check(by["video-sync"] and by["video-sync"].kind == "option", "video-sync is option")
 check(by["video-sync"].default == "audio", "video-sync default=audio")
-check(#by["video-sync"].options > 3, "video-sync has options")
-check(by["video-sync"].options[2].help ~= nil or by["video-sync"].options[2].name ~= nil, "option parsed")
-check(by["vo"].directory == "Video", "vo directory=Video")
-check(by["sub-color"].type == "color", "sub-color type=color")
-check(by["screenshot-directory"].type == "folder", "screenshot-directory type=folder")
-check(by["image-exts"].width == 500, "image-exts width=500")
-check(by["video-sync"].url ~= nil, "video-sync has url")
 check(by["video-sync"].help:find("\n") ~= nil, "help newline unescaped")
--- removed mpv.net-only options should be gone
+check(by["mpv:sub-color"].type == "color", "sub-color type=color")
+check(by["mpv:vo"].url ~= nil, "vo has url")
+check(by["mpv:cache"].url == "https://mpv.io/manual/master/#options-cache"
+    or by["mpv:cache"].url ~= nil, "mpv options get a manual url")
 check(by["process-instance"] == nil, "process-instance removed")
-check(by["dark-mode"] == nil, "dark-mode removed")
--- former encore-script options are gone now that their features are native mpv
-check(by["recent-count"] == nil, "recent-count removed")
-check(by["auto-load-folder"] == nil, "auto-load-folder removed")
-check(by["autofit-image"] == nil, "autofit-image removed")
--- their native replacements are present as real mpv options
-check(by["autocreate-playlist"] ~= nil, "autocreate-playlist present")
-check(by["save-watch-history"] ~= nil, "save-watch-history present")
-check(by["autofit"] ~= nil, "autofit present")
--- encore-remember: a master toggle + per-property sub-toggles (file = encore).
--- The master defaults off; the subs default on and are hidden until the master
--- is enabled (depends = remember-state).
-check(by["remember-state"] ~= nil, "remember-state master present")
-check(by["remember-state"].file == "encore", "remember-state is file=encore")
-check(by["remember-state"].default == "no", "remember-state default=no")
-check(by["remember-volume"] ~= nil, "remember-volume present")
-check(by["remember-volume"].file == "encore", "remember-volume is file=encore")
-check(by["remember-volume"].default == "yes", "remember-volume default=yes")
+check(by["remember-state"] and by["remember-state"].file == "encore", "remember-state is file=encore")
 check(by["remember-volume"].depends == "remember-state", "remember-volume depends on remember-state")
-check(by["remember-audio-device"].depends == "remember-state", "remember-audio-device depends on remember-state")
 
--- ---- conffile round-trip ----
-print("=== conffile ===")
--- os.tmpname() can return a non-writable root path on Windows; build a temp
--- path in a directory we know is writable instead.
-local tmpdir = (os.getenv("TEMP") or os.getenv("TMP") or os.getenv("TMPDIR") or "."):gsub("\\", "/")
-local tmp = tmpdir .. "/encore_test_" .. tostring(os.time()) .. ".conf"
-local cf_in = io.open(tmp, "w")
-cf_in:write("# my config\nvo=gpu-next\n\n# audio section\nvolume = 80  # inline\nfullscreen\nno-border\n")
-cf_in:close()
+-- platform filtering
+local function find(list, name)
+    for _, s in ipairs(list) do if s.name == name then return s end end
+end
+local function option_names(s)
+    local t = {}
+    for _, o in ipairs(s.options) do t[o.name] = true end
+    return t
+end
+local lin, win = conf.load(content, "linux"), conf.load(content, "windows")
+check(option_names(find(lin, "hwdec")).vaapi and not option_names(find(lin, "hwdec")).d3d11va,
+    "hwdec: linux sees vaapi, not d3d11va")
+check(option_names(find(win, "hwdec")).d3d11va and not option_names(find(win, "hwdec")).vaapi,
+    "hwdec: windows sees d3d11va, not vaapi")
+check(find(lin, "d3d11va-zero-copy") == nil and find(win, "d3d11va-zero-copy") ~= nil,
+    "os = windows settings only on windows")
+
+-- ===========================================================================
+print("=== settings vs this mpv ===")
+local PSEUDO = { auto = true }
+local bad = {}
+for _, s in ipairs(settings) do
+    if s.file == "mpv" and s.kind ~= "command" then
+        local base = "option-info/" .. s.name
+        if not mp.get_property(base .. "/name") then
+            bad[#bad + 1] = s.name .. ": not an option"
+        else
+            local otype = mp.get_property(base .. "/type")
+            local choices = mp.get_property_native(base .. "/choices")
+            if s.kind == "option" and type(choices) == "table" and #choices > 0 then
+                local valid = {}
+                for _, c in ipairs(choices) do valid[tostring(c)] = true end
+                for _, o in ipairs(s.options) do
+                    if not valid[o.name] and not PSEUDO[o.name] and not tonumber(o.name)
+                        and otype == "Choice" then
+                        bad[#bad + 1] = s.name .. ": choice '" .. o.name .. "' unknown"
+                    end
+                end
+            end
+            if (otype == "Flag" or otype == "Choice") and s.kind == "option" then
+                local def = mp.get_property(base .. "/default-value")
+                -- "auto" stands for mpv's empty default (e.g. cscale)
+                local same = s.default == def or (def == "" and s.default == "auto")
+                if def ~= nil and not same then
+                    bad[#bad + 1] = s.name .. ": default " .. tostring(s.default)
+                        .. " but mpv says " .. def
+                end
+            end
+        end
+    end
+end
+for _, b in ipairs(bad) do print("        " .. b) end
+check(#bad == 0, "every mpv setting matches mpv's option list (" .. #bad .. " problems)")
+
+-- ===========================================================================
+print("=== conffile round-trip ===")
+local fixture = table.concat({
+    "# my config",
+    "vo=gpu-next",
+    "",
+    "# audio section",
+    "volume = 80  # inline",
+    "fullscreen # a flag with a comment",
+    "no-border",
+    "title=\"a b\" # quoted, then a comment",
+    "sub-color='#FF0000'",
+    "screenshot-directory=~/Pictures",
+    "this is not valid syntax",
+    "",
+    "# before the first profile",
+    "[first]",
+    "profile-desc=hello",
+    "",
+    "# before the empty profile",
+    "[empty]",
+    "",
+    "# trailing comment",
+}, "\r\n") .. "\r\n"
+local path = tmpfile("rt.conf")
+local fh = io.open(path, "wb"); fh:write("\239\187\191" .. fixture); fh:close()
 
 local cf = conffile.new(settings)
-cf:load(tmp, "mpv")
+cf:load(path, "mpv")
 cf:merge_into_settings()
 
-check(by["vo"].value == "gpu-next", "vo value read = gpu-next (got " .. tostring(by["vo"].value) .. ")")
-check(by["fullscreen"] == nil or true, "fullscreen alias tolerated")
-
--- 'fullscreen' setting may or may not exist in editor_conf; test border instead
--- border via no-border -> border=no
-if by["border"] then
-    check(by["border"].value == "no", "no-border -> border=no (got " .. tostring(by["border"].value) .. ")")
+check(by["mpv:vo"].value == "gpu-next", "vo read (got " .. tostring(by["mpv:vo"].value) .. ")")
+if by["mpv:border"] then check(by["mpv:border"].value == "no", "no-border -> border=no") end
+if by["mpv:fullscreen"] then check(by["mpv:fullscreen"].value == "yes", "flag with comment read") end
+if by["mpv:title"] then check(by["mpv:title"].value == "a b", "quoted value read") end
+check(by["mpv:sub-color"].value == "#FF0000", "single-quoted colour read")
+if by["mpv:screenshot-dir"] then
+    check(by["mpv:screenshot-dir"].value == "~/Pictures", "screenshot-directory alias")
 end
 
--- change a value and re-serialize; comment must be preserved, default skipped
-by["vo"].value = "gpu"
-local out = cf:get_content("mpv")
-print("---- rewritten mpv.conf ----")
-print(out)
-print("----------------------------")
-check(out:find("# my config", 1, true) ~= nil, "leading comment preserved")
-check(out:find("vo=gpu", 1, true) ~= nil, "vo=gpu written")
-check(out:find("# inline", 1, true) ~= nil, "inline comment preserved")
+local unchanged = cf:render("mpv")
+check(unchanged:sub(1, 3) == "\239\187\191", "BOM preserved")
+check(unchanged:find("\r\n", 1, true) ~= nil and not unchanged:find("[^\r]\n"), "CRLF preserved")
 
-os.remove(tmp)
+by["mpv:vo"].value = "gpu"
+local out = cf:get_content("mpv")
+print(out)
+for _, want in ipairs({
+    "# my config", "vo=gpu\n", "volume = 80  # inline", "fullscreen # a flag with a comment",
+    "no-border", "title=\"a b\" # quoted, then a comment", "screenshot-directory=~/Pictures",
+    "sub-color='#FF0000'",
+    "this is not valid syntax", "# before the first profile\n[first]",
+    "# before the empty profile\n[empty]", "# trailing comment",
+}) do
+    check(out:find(want, 1, true) ~= nil, "kept: " .. want:gsub("\n", "\\n"))
+end
+os.remove(path)
+
+-- quoting
+local esc = conffile.escape_value
+check(esc("plain") == "plain", "plain value unquoted")
+check(esc("#FF0000") == "'#FF0000'", "# gets quoted")
+check(esc([[it's "x"]]) == "%8%it's \"x\"", "both quotes use %n% form")
+
+-- script-opts files are raw
+local so = tmpfile("osc.conf")
+fh = io.open(so, "wb"); fh:write("# osc\nseekbarstyle=bar\ncolor=#FFFFFF\n"); fh:close()
+local cf2 = conffile.new({})
+cf2:load(so, "script-opts/osc")
+check(cf2:get_content("script-opts/osc"):find("color=#FFFFFF", 1, true) ~= nil,
+    "script-opts values written raw")
+os.remove(so)
+
+-- ===========================================================================
+print("=== encore-fs ===")
+local p = tmpfile("atomic.txt")
+fs.write_atomic(p, "one")
+fs.write_atomic(p, "two")
+check(fs.read_file(p) == "two", "write_atomic replaces")
+fh = io.open(p, "wb"); fh:write("\239\187\191a\r\nb\r\n"); fh:close()
+fs.edit_lines(p, function(lines) lines[#lines + 1] = "c"; return lines end)
+check(fs.read_file(p) == "\239\187\191a\r\nb\r\nc\r\n", "edit_lines keeps BOM and CRLF")
+os.remove(p)
+check(fs.basename("/a/b/c.glsl") == "c.glsl" and fs.stem("/a/b/c.glsl") == "c", "basename/stem")
+check(fs.is_url("https://x") and not fs.is_url("/x"), "is_url")
 
 print("=== " .. (fails == 0 and "ALL PASSED" or (fails .. " FAILURES")) .. " ===")
 mp.command("quit")

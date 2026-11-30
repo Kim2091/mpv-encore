@@ -1,15 +1,14 @@
 -- conf.lua — parser for editor_conf.txt
 --
--- Faithful Lua port of mpv.net's Conf.cs (ConfParser + Conf.LoadConf) and
+-- Started as a port of mpv.net's Conf.cs (ConfParser + Conf.LoadConf) and
 -- Settings.cs (the Setting model). The editor_conf.txt format is a sequence of
 -- blank-line-separated sections, each a set of "key = value" lines describing
--- one setting. This keeps the exact same source-of-truth format as mpv.net so
--- definitions can be cross-ported between the two projects.
+-- one setting. See scripts/encore-settings/README.md for every key.
 --
 -- A Setting is a plain table with these fields:
 --   name, file, directory, help, url, type, default, value, start_value
 --   width (int), option_name_width (int, default 100)
---   kind         = "option" | "string"
+--   kind         = "option" | "string" | "command"
 --   options      = array of { name, help, text } (only for kind == "option")
 
 local M = {}
@@ -86,15 +85,34 @@ local function section_get_all(section, name)
     return out
 end
 
--- Port of Conf.LoadConf: turn parsed sections into Setting tables.
-function M.load(content)
+-- Which platform family an `os =` / `option-<os> =` tag matches. mpv's
+-- `platform` property is "windows", "darwin", or something unix-like
+-- ("linux", "freebsd", ...), which all count as "linux" here.
+local function platform_family(p)
+    if p == "windows" or p == "darwin" then return p end
+    return "linux"
+end
+
+local function os_matches(list, family)
+    if not list or list == "" then return true end
+    for tok in list:gmatch("[^,%s]+") do
+        if tok == family then return true end
+    end
+    return false
+end
+
+-- Turn parsed sections into Setting tables. `platform` (mpv's platform
+-- property; nil = show everything) filters `os =` settings and
+-- `option-<os> =` choices.
+function M.load(content, platform)
     local settings = {}
+    local family = platform and platform_family(platform)
 
     for _, section in ipairs(parse_sections(content)) do
         -- Skip empty sections (e.g. the leading blank line or accidental
         -- double blank lines), which carry no "name".
         local name = section_get(section, "name")
-        if name then
+        if name and (not family or os_matches(section_get(section, "os"), family)) then
             local setting = {
                 options = {},
                 option_name_width = 100,
@@ -103,14 +121,28 @@ function M.load(content)
 
             local default = section_get(section, "default")
 
-            if section_get(section, "option") ~= nil then
+            -- choice rows, in file order: "option" everywhere, "option-<os>"
+            -- only on that platform
+            local opt_values = {}
+            for _, item in ipairs(section.items) do
+                local os_tag = item.name:match("^option%-(%a+)$")
+                if item.name == "option" or (os_tag and os_tag ~= "name"
+                        and (not family or os_tag == family)) then
+                    opt_values[#opt_values + 1] = item.value
+                end
+            end
+
+            setting.command = section_get(section, "command")
+            if setting.command then
+                setting.kind = "command"
+            elseif #opt_values > 0 then
                 setting.kind = "option"
                 setting.default = default
                 setting.value = default
 
-                for _, opt_value in ipairs(section_get_all(section, "option")) do
+                for _, opt_value in ipairs(opt_values) do
                     local opt = { option_setting = setting }
-                    local sp = opt_value:find(" ", 1, true)
+                    local sp = opt_value:find("%s")
                     if sp then
                         opt.name = opt_value:sub(1, sp - 1)
                         opt.help = trim(opt_value:sub(sp))
@@ -135,10 +167,15 @@ function M.load(content)
             setting.help = section_get(section, "help")
             setting.url = section_get(section, "url")
             setting.type = section_get(section, "type")
+            setting.os = section_get(section, "os")
             -- optional: only show this setting when another setting (by name) is
             -- truthy. Used for master/sub toggles (e.g. remember-* depends on
             -- remember-state).
             setting.depends = section_get(section, "depends")
+            -- optional: Encore's suggested value, shown next to the default
+            setting.recommended = section_get(section, "recommended")
+            -- optional: "yes" when a change only takes effect after a restart
+            setting.restart = section_get(section, "restart") == "yes"
 
             -- Live controls: a setting not backed by a config file. Its current
             -- value is read from an mpv `property` (owned by a feature script)
@@ -163,6 +200,11 @@ function M.load(content)
             -- Help text in the data file escapes newlines as literal "\n".
             if setting.help and setting.help:find("\\n", 1, true) then
                 setting.help = setting.help:gsub("\\n", "\n")
+            end
+
+            -- every mpv option has a manual entry; link it when none is given
+            if not setting.url and setting.file == "mpv" then
+                setting.url = "https://mpv.io/manual/master/#options-" .. name
             end
 
             settings[#settings + 1] = setting
