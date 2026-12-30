@@ -7,8 +7,9 @@
 -- A single list of "conf items" (one per meaningful line) is shared across
 -- every config file, tagged by a file name ("mpv", "encore", "libplacebo",
 -- "script-opts/<id>"). Items carry their leading comment, inline comment and
--- [profile] so the file can be rewritten with formatting intact. Only values
--- that differ from their default are written. Lines the parser doesn't
+-- [profile] so the file can be rewritten with formatting intact. Lines the user
+-- didn't change stay exactly as they are, also when they set a default (that
+-- can be deliberate: `deband=no` after `profile=high-quality`). Lines the parser doesn't
 -- understand are kept verbatim.
 
 package.path = mp.command_native({ "expand-path", "~~/script-modules/?.lua" })
@@ -234,20 +235,40 @@ local function differs(setting)
     return (setting.value or "") ~= (setting.default or "")
 end
 
--- Serialise non-default settings of a file as a comma-separated key=value
--- list (used to rebuild libplacebo-opts).
+-- Does this setting still have the value its line in the file gives it?
+local function untouched(setting)
+    local item = setting.conf_item
+    return item and not setting.remove and setting.value == item.value
+end
+
+-- Should this setting have a line of its own? Normally only when it differs
+-- from the default; but with a `profile=` in the file, a default the user
+-- picked has to be written too, or the profile's value would win.
+local function needs_line(setting, has_profile)
+    if setting.remove then return false end
+    if differs(setting) then return true end
+    return has_profile and setting.explicit and (setting.value or "") ~= ""
+end
+
+-- Serialise a file's settings as a comma-separated key=value list (used to
+-- rebuild libplacebo-opts). Options the editor doesn't know are kept.
 function CF:get_key_value_content(file_tag)
     local out = {}
     for _, setting in ipairs(self.settings) do
-        if setting.file == file_tag and differs(setting) then
+        if setting.file == file_tag and (untouched(setting) or needs_line(setting)) then
             out[#out + 1] = setting.name .. "=" .. escape_value(setting.value)
+        end
+    end
+    for _, item in ipairs(self.items) do
+        if item.file == file_tag and not item.setting_base then
+            out[#out + 1] = item.name .. "=" .. escape_value(item.value)
         end
     end
     return table.concat(out, ",")
 end
 
 -- Rebuild a config file's text from the conf items and settings, preserving
--- comments/profiles and writing only non-default values. Always "\n" line
+-- comments, profiles and every line that wasn't changed. Always "\n" line
 -- endings; see CF:render for the on-disk form. Returns "" for an empty file.
 function CF:get_content(file_tag)
     local sb = {}
@@ -255,6 +276,13 @@ function CF:get_content(file_tag)
     local raw_mode = is_raw_tag(file_tag)
     local eq = (not raw_mode and self.use_space > self.use_no_space) and " = " or "="
     local esc = raw_mode and tostring or escape_value
+
+    local has_profile = false
+    for _, item in ipairs(self.items) do
+        if item.file == file_tag and item.name == "profile" and not item.is_section_item then
+            has_profile = true
+        end
+    end
 
     local function append(s) sb[#sb + 1] = s end
     local function line_for(item, value)
@@ -276,9 +304,14 @@ function CF:get_content(file_tag)
                 append(item.raw .. "\n")
             elseif item.setting_base then
                 -- a setting set twice: the last line wins in mpv, and that's
-                -- the one merge linked; write the value only there
-                if item.setting_base.conf_item == item and differs(item.setting_base) then
-                    line_for(item, item.setting_base.value)
+                -- the one merge linked. A change goes there, and the earlier
+                -- lines are dropped so a reset can't bring one back.
+                local setting = item.setting_base
+                if untouched(setting) then
+                    line_for(item, item.value)
+                    written[item.name] = true
+                elseif setting.conf_item == item and needs_line(setting, has_profile) then
+                    line_for(item, setting.value)
                     written[item.name] = true
                 end
             elseif item.name ~= "" then
@@ -287,10 +320,10 @@ function CF:get_content(file_tag)
         end
     end
 
-    -- 2) settings not already in the file (new, non-default values)
+    -- 2) settings not already in the file
     for _, setting in ipairs(self.settings) do
-        if setting.file == file_tag and not written[setting.name] and differs(setting)
-            and not setting.conf_item then
+        if setting.file == file_tag and not written[setting.name]
+            and needs_line(setting, has_profile) and not setting.conf_item then
             append(setting.name .. eq .. esc(setting.value) .. "\n")
             written[setting.name] = true
         end

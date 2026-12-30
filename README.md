@@ -84,7 +84,7 @@ Open it from **right-click → Settings** (or bind a key to
 `script-binding encore_settings/open`).
 
 `↑↓` move · `Enter` edit / open · `←`/`Esc` back · type anywhere to search
-(names, help and choices) · `Del` reset to default · `Shift+↑↓` or wheel to
+(names, help and choices; several words narrow it down) · `Del` reset to default · `Shift+↑↓` or wheel to
 scroll a long description · `Ctrl+O` opens the setting's mpv-manual page.
 **Mouse:** hover to highlight, click to open or edit, right-click or click
 outside to go back. The **Changed** category lists everything you've set.
@@ -130,14 +130,16 @@ A few mpv.net features can't be done from a script and were left out:
 - mpv's built-in `Ctrl+v` also opens the clipboard. Encore's version additionally
   takes only the first line and understands `file://` links from file managers.
 - mpv.net options with no script equivalent (custom window chrome / dark title
-  bar, system-wide global hotkeys, single-instance) are **not** reproduced. On
-  Wayland, mpv 0.42's `wayland-session` setting can restore window state, and have been removed from the settings list so it only
-  shows options that actually do something.
+  bar, system-wide global hotkeys, single-instance) are **not** reproduced. They
+  have been removed from the settings list, so it only shows options that
+  actually do something. (On Wayland, mpv 0.42's own `wayland-session` setting
+  can restore window state.)
 
 ## Tests
 
-`tests/test_logic.lua` exercises the settings parser and the comment-preserving
-config round-trip in mpv's own Lua runtime:
+`tests/test_logic.lua` exercises the settings parser, the comment-preserving
+config round-trip, the `input.conf` shader import and the panel search in mpv's
+own Lua runtime:
 
 ```
 mpv --no-config --idle=once --script=tests/test_logic.lua

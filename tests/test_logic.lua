@@ -191,5 +191,117 @@ os.remove(p)
 check(fs.basename("/a/b/c.glsl") == "c.glsl" and fs.stem("/a/b/c.glsl") == "c", "basename/stem")
 check(fs.is_url("https://x") and not fs.is_url("/x"), "is_url")
 
+-- a write goes through a symlink and keeps the file's permissions
+if platform ~= "windows" then
+    local real, link = tmpfile("real.conf"), tmpfile("link.conf")
+    local function run(...)
+        return mp.command_native({ name = "subprocess", args = { ... }, playback_only = false,
+                                   capture_stdout = true }).stdout
+    end
+    os.remove(link)
+    fs.write_atomic(real, "one")
+    run("chmod", "600", real)
+    run("ln", "-s", real, link)
+    fs.write_atomic(link, "two")
+    check(fs.read_file(real) == "two", "write through a symlink updates its target")
+    check((run("readlink", link) or "") ~= "", "the symlink is still a symlink")
+    check(require("mp.utils").file_info(real).mode % 512 == 384, "permissions kept (600)")
+    os.remove(link); os.remove(real)
+end
+
+-- an unreadable JSON store is moved aside, not overwritten
+do
+    local store = tmpfile("store.json")
+    fh = io.open(store, "wb"); fh:write('{"a":[1,'); fh:close()
+    check(type(fs.json_load(store, {})) == "table" and not fs.exists(store),
+        "unreadable JSON store moved aside")
+    mp.osd_message("", 0)       -- don't repeat the notice through the test log
+    local dir, base = store:match("^(.*)/([^/]+)$")
+    local kept = 0
+    for _, f in ipairs(require("mp.utils").readdir(dir, "files") or {}) do
+        if f:sub(1, #base + 12) == base .. ".unreadable-" then
+            if fs.read_file(dir .. "/" .. f) == '{"a":[1,' then kept = kept + 1 end
+            os.remove(dir .. "/" .. f)
+        end
+    end
+    check(kept == 1, "its contents are kept")
+end
+
+-- ===========================================================================
+print("=== lines the user didn't change ===")
+local function conf_case(text, edit)
+    local f = tmpfile("case.conf")
+    local h = io.open(f, "wb"); h:write(text); h:close()
+    local list = conf.load(content, platform)
+    local c = conffile.new(list)
+    c:load(f, "mpv"); c:load_libplacebo(); c:merge_into_settings()
+    os.remove(f)
+    if edit then
+        edit(function(name, file)
+            for _, s in ipairs(list) do
+                if s.name == name and s.file == (file or "mpv") then return s end
+            end
+        end)
+    end
+    return c:get_content("mpv"), c
+end
+local P = "profile=high-quality\n"
+check(conf_case(P .. "deband=no\nvolume=70\nvolume=60\n") == P .. "deband=no\nvolume=70\nvolume=60\n",
+    "explicit defaults and repeated lines survive")
+check(conf_case("volume=70\nvolume=60\n", function(s) s("volume").value = "50" end)
+    == "volume=50\n", "changing a repeated setting leaves one line")
+check(conf_case("volume=70\nvolume=60\n", function(s)
+    s("volume").value = ""; s("volume").remove = true end) == "", "reset removes every line")
+check(conf_case("deband=no\n", function(s) s("deband").remove = true end) == "",
+    "reset removes an explicit default")
+local function pick_no(s) s("deband").value = "no"; s("deband").explicit = true end
+check(conf_case(P .. "deband=yes\n", pick_no) == P .. "deband=no\n",
+    "a chosen default is written when a profile is set")
+check(conf_case(P, pick_no) == P .. "deband=no\n", "... also without an earlier line")
+check(conf_case("deband=yes\n", pick_no) == "", "a chosen default needs no line otherwise")
+do
+    local _, c = conf_case("libplacebo-opts=deband=yes,some_new_option=3\n")
+    local v = c:get_key_value_content("libplacebo")
+    check(v:find("deband=yes", 1, true) and v:find("some_new_option=3", 1, true),
+        "unknown libplacebo options are kept")
+end
+
+-- ===========================================================================
+print("=== input.conf shader bindings ===")
+local ic = require "encore-inputconf"
+local function tp(cmd) return ic.shader_toggle_path(cmd, ":") end
+check(tp('change-list glsl-shaders toggle "~~/a b.glsl"') == "~~/a b.glsl", "quoted toggle")
+check(tp("no-osd change-list glsl-shaders toggle ~~/a.glsl # note") == "~~/a.glsl",
+    "prefix, bare path and comment")
+check(tp([[change-list glsl-shaders toggle "C:\\s\\a.glsl"]]) == [[C:\s\a.glsl]], "escaped backslashes")
+check(tp('cycle-values glsl-shaders "~~/a.glsl" ""') == "~~/a.glsl", "on/off cycle")
+check(tp('change-list glsl-shaders toggle "~~/a.glsl"; show-text hi') == nil, "second command: left alone")
+check(tp('cycle-values glsl-shaders "~~/a.glsl" "~~/b.glsl" ""') == nil, "several shaders: left alone")
+check(tp('change-list glsl-shaders set "~~/a.glsl:~~/b.glsl"') == nil, "shader list: left alone")
+check(tp('change-list glsl-shaders clr ""') == nil, "clear: left alone")
+check(ic.norm_key("a") ~= ic.norm_key("A") and ic.norm_key("ctrl+a") == ic.norm_key("Ctrl+a")
+    and ic.norm_key("f2") == ic.norm_key("F2"), "key names compare the way mpv does")
+
+-- ===========================================================================
+print("=== panel ===")
+do
+    local panel = require "encore-panel"
+    local m = panel.open({ title = "test", items = {
+        { name = "video-sync", cat = "Video" }, { name = "sub-font-size", cat = "Subtitles" } } })
+    local function first(q)
+        m.query = q; m:rebuild_list()
+        return #m.list_rows == 1 and m.list_rows[1].ref.name or nil
+    end
+    check(first("video-sync") == "video-sync", "search by option name")
+    check(first("Video Sync") == "video-sync", "search by displayed name")
+    check(first("size subtitles ") == "sub-font-size", "words in any order")
+    check(first("video font") == nil, "every word must match")
+    m:close()
+    local drawn = false
+    m.overlay = { update = function() drawn = true end, remove = function() end }
+    m:reload({ { name = "x", cat = "C" } })
+    check(not drawn, "a closed panel never draws again")
+end
+
 print("=== " .. (fails == 0 and "ALL PASSED" or (fails .. " FAILURES")) .. " ===")
 mp.command("quit")

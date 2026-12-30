@@ -25,6 +25,7 @@ local msg = require "mp.msg"
 local panel = require "encore-panel"
 
 local fs = require "encore-fs"
+local inputconf = require "encore-inputconf"
 local expand = fs.expand
 
 local STORE = expand("~~home/encore-shaders.json")
@@ -306,40 +307,12 @@ local function remove_glsl_from_mpv_conf(raw_path)
     return atomic_replace(MPV_CONF, bom .. table.concat(out, nl) .. (#out > 0 and nl or ""))
 end
 
--- Extract the first quoted-or-bare argument from `rest`, stripping a trailing
--- ";next-command" or "#comment" off an unquoted value. Returns the value or nil.
-local function first_arg(rest)
-    rest = trim(rest)
-    local q = rest:sub(1, 1)
-    if q == '"' or q == "'" then
-        return rest:match("^" .. q .. "(.-)" .. q)
-    end
-    local p = rest:match("^(%S+)")           -- unquoted: up to whitespace
-    return p and (p:gsub("[;#].*$", ""))     -- drop a ";next-command" or "#comment" if attached
-end
+-- A binding is only recognised when its whole line does nothing but switch one
+-- shader, because importing it deletes the line (see encore-inputconf).
+local function shader_toggle_path(cmd) return inputconf.shader_toggle_path(cmd, SEP) end
 
--- Pull the shader path out of an input.conf command that turns a glsl shader on,
--- recognising the common idioms a user might bind a key to:
---   * `change-list glsl-shaders toggle <path>`   (the documented on/off toggle)
---   * `change-list glsl-shaders append <path>`   (enable; treated as a key shader)
---   * `change-list glsl-shaders set    <path>`   (enable; treated as a key shader)
---   * `cycle-values glsl-shaders "<path>" ""`    (the classic on/off cycle idiom)
--- `no-osd` prefixes, quoted/unquoted paths and trailing `; …` / `# …` are handled.
--- `apply-profile` is intentionally NOT handled (too indirect). Returns the path
--- (quotes stripped) or nil if the command isn't one we recognise.
-local function shader_toggle_path(cmd)
-    local rest = cmd:match("change%-list%s+glsl%-shaders%s+toggle%s+(.+)")
-        or cmd:match("change%-list%s+glsl%-shaders%s+append%s+(.+)")
-        or cmd:match("change%-list%s+glsl%-shaders%s+set%s+(.+)")
-    if rest then return first_arg(rest) end
-    -- cycle-values glsl-shaders "<path>" "" — first value is the path, second "".
-    local cyc = cmd:match("cycle%-values%s+glsl%-shaders%s+(.+)")
-    if cyc then return first_arg(cyc) end
-    return nil
-end
-
--- Keys in input.conf are matched case-insensitively by mpv; mirror that.
-local function same_key(a, b) return a:lower() == b:lower() end
+local norm_key = inputconf.norm_key
+local function same_key(a, b) return norm_key(a) == norm_key(b) end
 
 -- Forward declarations for the key-conflict helpers, which are defined later but
 -- referenced from import_one (above their definition).
@@ -546,9 +519,6 @@ end
 -- Key-conflict detection
 -- ---------------------------------------------------------------------------
 
--- Keys in input.conf are matched case-insensitively by mpv; mirror that.
--- (Defined earlier as same_key; reused here for conflict checks.)
-
 -- Find a managed shader or preset (other than `self_ref`) already bound to `key`.
 -- Returns a human-readable description of the conflict, or nil if none.
 -- (Assigns to the forward-declared locals above.)
@@ -589,9 +559,9 @@ end
 
 local function register_keys()
     unregister_keys()
-    local used = {}        -- lower(key) -> description, to detect duplicate bindings
+    local used = {}        -- normalised key -> description, to detect duplicate bindings
     local function note(key, what)
-        local lk = key:lower()
+        local lk = norm_key(key)
         if used[lk] then
             msg.warn("key " .. key .. " is bound to both " .. used[lk]
                 .. " and " .. what .. "; the last registered wins")
