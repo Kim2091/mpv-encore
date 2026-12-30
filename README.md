@@ -57,6 +57,22 @@ features into the right-click menu:
 
 ## Install
 
+Install [mpv](https://mpv.io/installation/) first if you don't have it. Then
+download Encore, extract the **whole** zip, and open the extracted folder:
+
+- **Windows:** double-click **Install Encore**.
+- **Linux:** open a terminal in the folder and run `sh install.sh`.
+- **macOS:** the same as Linux (not tested yet).
+
+A small window does the rest: it finds mpv, puts Encore in the right place, and
+keeps your own settings. Restart mpv and **right-click** for the menu.
+
+To update, download the new version and do the same again. To remove Encore, run
+it again and choose **Remove Encore**. If you had your own `menu.conf`, it is
+kept as `menu.conf.before-encore` and put back when you remove Encore.
+
+### Installing by hand
+
 Copy `scripts/`, `script-modules/`, `script-opts/`, and `menu.conf` into your
 mpv config directory:
 
@@ -144,6 +160,9 @@ own Lua runtime:
 ```
 mpv --no-config --idle=once --script=tests/test_logic.lua
 ```
+
+`tests/test_setup.sh` installs, updates and removes Encore in throwaway home
+folders (Linux): `bash tests/test_setup.sh`
 
 ## Credits & license
 
