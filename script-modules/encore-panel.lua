@@ -365,7 +365,18 @@ function Menu:rebuild_list(keep_sel)
                                 ref = opt, hint = opt.help, dot = (opt.value == cs.current) }
         end
     elseif self.query ~= "" then
-        local q = self.query:lower()
+        local q = self.query:lower():gsub("^%s+", ""):gsub("%s+$", "")
+        -- every word has to match somewhere, in any order; the displayed label
+        -- counts too, so both "video-sync" and "video sync" find Video Sync
+        local words = {}
+        for w in q:gmatch("%S+") do words[#words + 1] = w end
+        local function matches(s)
+            local hay = self.model.search_text(self, s) .. " " .. tostring(self:label(s)):lower()
+            for _, w in ipairs(words) do
+                if not hay:find(w, 1, true) then return false end
+            end
+            return true
+        end
         -- rank: exact name, name prefix, name/label contains, then any match
         -- (help text, choices); file order within each rank
         local function rank(s)
@@ -378,7 +389,7 @@ function Menu:rebuild_list(keep_sel)
         end
         local hits = {}
         for i, s in ipairs(self.settings) do
-            if self:visible(s) and self.model.search_text(self, s):find(q, 1, true) then
+            if self:visible(s) and matches(s) then
                 hits[#hits + 1] = { s = s, r = rank(s), i = i }
             end
         end
@@ -509,6 +520,9 @@ local function node_breadcrumb(node)
 end
 
 function Menu:render()
+    -- a file dialog or text prompt can finish after the panel was closed;
+    -- drawing then would leave a panel on screen that nothing can dismiss
+    if self.closed then return end
     local osd_w, osd_h = mp.get_osd_size()
     if not osd_h or osd_h == 0 then osd_h = 720; osd_w = 1280 end
 
@@ -1123,8 +1137,10 @@ function Menu:ask_text(o)
             input.terminate()
         end,
         closed = function()
-            self.overlay = mp.create_osd_overlay("ass-events")
-            self:bind_keys()
+            if not self.closed then
+                self.overlay = mp.create_osd_overlay("ass-events")
+                self:bind_keys()
+            end
             if submitted and o.on_submit then o.on_submit(value) end
             self:rebuild_list(true)
             if o.return_item then self:select_list_setting(o.return_item) end

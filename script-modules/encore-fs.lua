@@ -30,11 +30,30 @@ function M.exists(path)
     return utils.file_info(path) ~= nil
 end
 
+-- Run a small system tool; returns its trimmed stdout, or nil if it failed.
+local function tool(...)
+    local r = mp.command_native({ name = "subprocess", playback_only = false,
+        capture_stdout = true, capture_stderr = true, args = { ... } })
+    if not r or r.status ~= 0 then return nil end
+    return (r.stdout or ""):gsub("%s+$", "")
+end
+
+local is_windows = mp.get_property_native("platform") == "windows"
+
+-- The file a symlink points at (dotfile managers link mpv.conf into place), so
+-- a write updates that file instead of replacing the link.
+local function resolve_link(path)
+    if is_windows or not M.exists(path) then return path end
+    local real = tool("readlink", "-f", path)
+    return real and real ~= "" and real or path
+end
+
 -- Write `bytes` to `path` without ever leaving a truncated file behind: write a
 -- temp file next to it, then rename over the original (atomic on POSIX). Where
 -- rename can't overwrite (Windows), move the original aside to a .bak first and
 -- restore it if the swap fails. Returns true, or false and an error string.
 function M.write_atomic(path, bytes)
+    path = resolve_link(path)
     local tmp = path .. ".encore-tmp"
     local w, err = io.open(tmp, "wb")
     if not w then
@@ -47,6 +66,11 @@ function M.write_atomic(path, bytes)
         os.remove(tmp)
         msg.error("cannot write " .. tmp .. ": " .. tostring(werr))
         return false, werr
+    end
+    -- the new file takes over the old one's permissions
+    local old, new = utils.file_info(path), utils.file_info(tmp)
+    if not is_windows and old and new and old.mode and old.mode ~= new.mode then
+        tool("chmod", string.format("%o", old.mode % 4096), tmp)
     end
     if os.rename(tmp, path) then return true end
 
@@ -65,12 +89,21 @@ function M.write_atomic(path, bytes)
 end
 
 -- JSON stores. json_load returns `default` when the file is missing or invalid.
+-- An invalid file is moved aside first: the next save would overwrite it, and
+-- it may still hold most of the user's bookmarks or shaders.
 function M.json_load(path, default)
     local raw = M.read_file(path)
     if not raw or raw == "" then return default end
     local data = utils.parse_json(raw)
     if data == nil then
-        msg.warn("ignoring unreadable " .. path)
+        local aside = path .. ".unreadable-" .. os.time()
+        if os.rename(path, aside) then
+            msg.warn("could not read " .. path .. "; kept it as " .. aside)
+            mp.osd_message("Encore couldn't read " .. M.basename(path)
+                .. " and started a new one.\nThe old file is kept as " .. M.basename(aside), 6)
+        else
+            msg.warn("could not read " .. path)
+        end
         return default
     end
     return data

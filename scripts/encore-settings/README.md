@@ -50,8 +50,9 @@ category.
 Changes are checked by mpv before anything is saved: a value mpv rejects shows
 an error and is not written. Accepted changes apply live and are written to
 `mpv.conf` straight away. Your comments, profiles and formatting are kept, lines
-you didn't touch are written back exactly as they were, and only non-default
-values are saved. The file is re-read before every write, so edits made by hand
+you didn't touch are written back exactly as they were, and a new line
+is only added for a value that differs from the default (or that has to override
+a `profile=`). The file is re-read before every write, so edits made by hand
 (or by the shader manager) are never overwritten.
 
 ## `editor_conf.txt` format
@@ -64,7 +65,7 @@ Blank-line-separated blocks of `key = value` lines, one per setting.
 | `file` | where it's stored: `mpv`, `libplacebo`, `encore`, `script-opts/<id>`, `live` |
 | `directory` | category path, e.g. `Video/Scaling` |
 | `help` | description; `\n` for a line break |
-| `default` | mpv's default (a value equal to it is not written) |
+| `default` | mpv's default (picking it writes no line, unless the file sets a `profile=` that could override it) |
 | `option` | a choice: `option = <value>  <help>`; makes the setting a list |
 | `option-windows`, `option-linux`, `option-darwin` | a choice shown only on that platform |
 | `os` | `windows`, `linux`, `darwin` (comma list): hide the setting elsewhere |

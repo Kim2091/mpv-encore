@@ -80,7 +80,7 @@ local function reload_from_disk()
     for _, s in ipairs(settings) do
         if not s.property then
             s.value = s.default
-            s.conf_item = nil
+            s.conf_item, s.explicit, s.remove = nil, nil, nil
         end
     end
     cf = conffile.new(settings)
@@ -154,9 +154,13 @@ local function write_tag(tag)
     local path = path_for(tag)
     if not path then return end
     local text = cf:render(tag)
+    if text == (fs.read_file(path) or "") then return end   -- nothing to write
     if text == "" and not fs.exists(path) then return end   -- don't create empty files
     if tag:match("^script%-opts/") then platform.mkdir_p(SCRIPT_OPTS_DIR) end
-    fs.write_atomic(path, text)
+    if not fs.write_atomic(path, text) then
+        mp.osd_message("Changed for now, but it couldn't be saved: "
+            .. fs.basename(path) .. " can't be written", 5)
+    end
 end
 
 local function sync_libplacebo()
@@ -167,7 +171,8 @@ end
 
 -- Called after a setting is committed in the editor. Returns false to make the
 -- editor revert the value (mpv rejected it).
-local function on_change(setting, old)
+-- `reset` removes the setting's line instead of writing a value.
+local function on_change(setting, _, reset)
     local v = setting.value
 
     -- live controls are owned by a feature script: just tell it
@@ -193,6 +198,7 @@ local function on_change(setting, old)
     -- merge with what's on disk now, then re-apply this one change
     reload_from_disk()
     setting.value = v
+    if reset then setting.remove = true else setting.explicit = true end
 
     if setting.file == "libplacebo" then
         local opts = sync_libplacebo()
@@ -201,9 +207,11 @@ local function on_change(setting, old)
         apply_script_opt(setting)
     end
 
-    sync_libplacebo()
-    write_tag("mpv")
-    if setting.file ~= "mpv" and setting.file ~= "libplacebo" then write_tag(setting.file) end
+    if setting.file == "mpv" or setting.file == "libplacebo" then
+        write_tag("mpv")
+    else
+        write_tag(setting.file)
+    end
 
     if setting.notify and setting.notify ~= "" then send_script_message(setting.notify) end
     return true
@@ -215,7 +223,7 @@ local function on_reset(setting)
     else
         setting.value = setting.kind == "string" and "" or setting.default
     end
-    if on_change(setting) ~= false then
+    if on_change(setting, nil, true) ~= false then
         mp.osd_message("Reset " .. panel.prettify(setting.name) .. " to default", 2)
     end
 end

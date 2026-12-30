@@ -97,14 +97,20 @@ local function persist(pairs_list)
             local key, val = kv[1], fs.escape_conf_value(kv[2])
             local esc = key:gsub("%-", "%%-")          -- option names use '-'
             local replaced = false
-            for i = 1, global_end do
+            -- mpv uses the last line that sets an option, so update that one
+            for i = global_end, 1, -1 do
                 local l = lines[i]
                 local body = l:gsub("^%s*%-%-", ""):gsub("^%s+", "")
                 -- key=value, a bare flag (key / no-key), with an optional comment
                 if body:sub(1, 1) ~= "#" and (body:match("^" .. esc .. "%s*=")
                     or body:match("^" .. esc .. "%s*$") or body:match("^" .. esc .. "%s+#")
                     or body:match("^no%-" .. esc .. "%s*$") or body:match("^no%-" .. esc .. "%s+#")) then
+                    -- keep a trailing comment (not looked for in quoted values,
+                    -- where a '#' can be part of the value)
+                    local note = body:match("^[%w%-]+%s*=%s*[^\"'%%#%s][^#]*(#.*)$")
+                        or body:match("^[%w%-]+%s*(#.*)$")
                     lines[i] = (l:match("^(%s*)")) .. key .. "=" .. val
+                        .. (note and " " .. note or "")
                     replaced = true
                     break
                 end
